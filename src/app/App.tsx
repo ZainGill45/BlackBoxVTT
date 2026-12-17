@@ -485,6 +485,7 @@ export function App({
           networkApi={networkApi}
           onCreate={handleCreate}
           onDeleteCampaign={handleDeleteCampaign}
+          onExit={() => applicationApi.quit()}
           onExportCampaign={handleExportCampaign}
           onImportCampaign={handleImportCampaign}
           onSalvageCampaign={handleSalvageCampaign}

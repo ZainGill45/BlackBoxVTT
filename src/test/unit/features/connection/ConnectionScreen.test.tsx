@@ -108,6 +108,7 @@ function renderConnectionScreen(
       ok: true as const,
       value: null,
     })),
+    onExit: vi.fn(),
     onExportCampaign: vi.fn(async () => ({
       ok: true as const,
       value: null,
@@ -145,6 +146,18 @@ describe('ConnectionScreen', () => {
     expect(
       screen.queryByRole('heading', { name: /connections/i }),
     ).not.toBeInTheDocument();
+  });
+
+  it('quits the application from either tab, since the window has no frame', async () => {
+    const user = userEvent.setup();
+    const { onExit } = renderConnectionScreen();
+
+    await user.click(screen.getByRole('button', { name: 'Exit application' }));
+    expect(onExit).toHaveBeenCalledOnce();
+
+    await user.click(screen.getByRole('tab', { name: 'Create Campaign' }));
+    await user.click(screen.getByRole('button', { name: 'Exit application' }));
+    expect(onExit).toHaveBeenCalledTimes(2);
   });
 
   it('switches tabs with mouse and keyboard controls', async () => {
@@ -1228,6 +1241,7 @@ describe('ConnectionScreen', () => {
       networkApi={createMockNetworkApi()}
       onCreate={vi.fn()}
       onDeleteCampaign={vi.fn()}
+      onExit={vi.fn()}
       onExportCampaign={vi.fn()}
       onImportCampaign={vi.fn()}
       onOpenCampaign={vi.fn()}
@@ -1249,6 +1263,7 @@ describe('ConnectionScreen', () => {
       networkApi={createMockNetworkApi()}
       onCreate={vi.fn()}
       onDeleteCampaign={vi.fn()}
+      onExit={vi.fn()}
       onExportCampaign={vi.fn()}
       onImportCampaign={vi.fn()}
       onOpenCampaign={vi.fn()}

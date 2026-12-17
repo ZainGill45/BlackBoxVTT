@@ -8,6 +8,13 @@
   flex-direction: column;
 }
 
+/* Mirrors the play screen's control corner, on the opposite side. */
+.exit {
+  position: absolute;
+  top: 1rem;
+  right: 1rem;
+}
+
 .panelBody {
   min-height: 0;
   padding: var(--space-3);

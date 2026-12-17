@@ -1,4 +1,6 @@
+import { X } from 'lucide-react';
 import { useState } from 'react';
+import { IconButton } from '../../components/ui/IconButton';
 import { Surface } from '../../components/ui/Surface';
 import { Tabs, type TabOption } from '../../components/ui/Tabs';
 import { isUnavailableCampaignSummary } from '../../shared/campaigns';
@@ -58,6 +60,7 @@ export function ConnectionScreen({
   networkApi,
   onCreate,
   onDeleteCampaign,
+  onExit,
   onExportCampaign,
   onImportCampaign,
   onOpenCampaign,
@@ -234,84 +237,92 @@ export function ConnectionScreen({
     campaignMutationError !== null || campaignLoadState === 'error';
 
   return (
-    <Surface className={styles.panel}>
-      <Tabs
-        activeId={activeTab}
-        ariaLabel="Campaign connection options"
-        items={tabs}
-        onChange={handleTabChange}
-      />
+    <>
+      <Surface className={styles.panel}>
+        <Tabs
+          activeId={activeTab}
+          ariaLabel="Campaign connection options"
+          items={tabs}
+          onChange={handleTabChange}
+        />
 
-      {activeTab === 'join' ? (
-        <section
-          id="join-campaign-panel"
-          className={styles.panelBody}
-          role="tabpanel"
-          aria-labelledby="join-campaign-panel-tab"
-        >
-          <JoinCampaignFlow
-            connectionNotice={connectionNotice}
-            draft={joinDraft}
-            networkApi={networkApi}
-            onAuthenticated={onRemoteAuthenticated}
-            onChange={setJoinDraft}
-          />
-        </section>
-      ) : (
-        <section
-          id="create-campaign-panel"
-          className={styles.panelBody}
-          role="tabpanel"
-          aria-labelledby="create-campaign-panel-tab"
-        >
-          <CreateCampaignForm
-            draft={createDraft}
-            isImporting={isImporting}
-            isSubmitting={isCreating}
-            onChange={(draft) => {
-              setCreateDraft(draft);
-              setCampaignMutationError(null);
-              setCampaignMutationNotice(null);
-            }}
-            onImport={() => {
-              void handleImport();
-            }}
-            onSubmit={(draft) => {
-              void handleCreate(draft);
-            }}
-          />
-
-          {statusMessage ? (
-            <p
-              className={styles.status}
-              role={statusIsError ? 'alert' : 'status'}
-            >
-              {statusMessage}
-            </p>
-          ) : null}
-
-          {campaignLoadState === 'ready' ? (
-            <SavedEntryList
-              deletingId={deletingId}
-              entries={campaignEntries}
-              exportingId={exportingId}
-              label="Created campaigns"
-              pendingDeleteId={pendingDeleteId}
-              salvagingId={salvagingId}
-              onDeleteRequest={(id) => {
-                void handleDeleteRequest(id);
+        {activeTab === 'join' ? (
+          <section
+            id="join-campaign-panel"
+            className={styles.panelBody}
+            role="tabpanel"
+            aria-labelledby="join-campaign-panel-tab"
+          >
+            <JoinCampaignFlow
+              connectionNotice={connectionNotice}
+              draft={joinDraft}
+              networkApi={networkApi}
+              onAuthenticated={onRemoteAuthenticated}
+              onChange={setJoinDraft}
+            />
+          </section>
+        ) : (
+          <section
+            id="create-campaign-panel"
+            className={styles.panelBody}
+            role="tabpanel"
+            aria-labelledby="create-campaign-panel-tab"
+          >
+            <CreateCampaignForm
+              draft={createDraft}
+              isImporting={isImporting}
+              isSubmitting={isCreating}
+              onChange={(draft) => {
+                setCreateDraft(draft);
+                setCampaignMutationError(null);
+                setCampaignMutationNotice(null);
               }}
-              onExport={(id) => {
-                void handleExport(id);
+              onImport={() => {
+                void handleImport();
               }}
-              onOpen={onOpenCampaign}
-              onSalvage={(id) => {
-                void handleSalvage(id);
+              onSubmit={(draft) => {
+                void handleCreate(draft);
               }}
             />
-          ) : null}
-        </section>
-      )}
-    </Surface>
+
+            {statusMessage ? (
+              <p
+                className={styles.status}
+                role={statusIsError ? 'alert' : 'status'}
+              >
+                {statusMessage}
+              </p>
+            ) : null}
+
+            {campaignLoadState === 'ready' ? (
+              <SavedEntryList
+                deletingId={deletingId}
+                entries={campaignEntries}
+                exportingId={exportingId}
+                label="Created campaigns"
+                pendingDeleteId={pendingDeleteId}
+                salvagingId={salvagingId}
+                onDeleteRequest={(id) => {
+                  void handleDeleteRequest(id);
+                }}
+                onExport={(id) => {
+                  void handleExport(id);
+                }}
+                onOpen={onOpenCampaign}
+                onSalvage={(id) => {
+                  void handleSalvage(id);
+                }}
+              />
+            ) : null}
+          </section>
+        )}
+      </Surface>
+      <IconButton
+        className={styles.exit}
+        icon={X}
+        label="Exit application"
+        onClick={onExit}
+      />
+    </>
   );
 }

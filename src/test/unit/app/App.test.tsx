@@ -816,8 +816,35 @@ describe('App campaign integration', () => {
     await user.click(
       await screen.findByRole('button', { name: 'Open Iron Meridian' }),
     );
+    const playControls = await screen.findByRole('toolbar', {
+      name: 'Play controls',
+    });
     await user.click(
-      await screen.findByRole('button', { name: 'Exit application' }),
+      within(playControls).getByRole('button', { name: 'Exit application' }),
+    );
+
+    expect(applicationApi.quit).toHaveBeenCalledOnce();
+  });
+
+  it('sends an immediate application quit request from the connection screen', async () => {
+    const user = userEvent.setup();
+    const applicationApi: ApplicationApi = {
+      altHeld: vi.fn(() => false),
+      openExternal: vi.fn(async () => true),
+      quit: vi.fn(),
+      ready: vi.fn(),
+      retryRenderer: vi.fn(),
+    };
+    const campaignApi: CampaignApi = {
+      ...campaignTransferStubs(),
+      create: vi.fn(),
+      list: vi.fn(async () => ({ ok: true as const, value: [] })),
+      trash: vi.fn(),
+    };
+
+    render(<App applicationApi={applicationApi} campaignApi={campaignApi} />);
+    await user.click(
+      screen.getByRole('button', { name: 'Exit application' }),
     );
 
     expect(applicationApi.quit).toHaveBeenCalledOnce();

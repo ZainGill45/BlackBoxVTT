@@ -35,6 +35,8 @@ export interface ConnectionScreenProps {
     draft: CreateCampaignDraft,
   ) => Promise<CampaignResult<CampaignManifest>>;
   onDeleteCampaign: (id: string) => Promise<CampaignResult<null>>;
+  /** Quits the application. The window has no frame of its own to close. */
+  onExit: () => void;
   onExportCampaign: (
     id: string,
   ) => Promise<CampaignResult<CampaignExportReceipt | null>>;

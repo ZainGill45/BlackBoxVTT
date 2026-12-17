@@ -173,6 +173,15 @@ test.describe('application lifecycle', () => {
 
     await closed;
   });
+
+  test('quits from the connection screen, which has no window frame', async () => {
+    const { app, window } = await apps.launch();
+
+    const closed = app.waitForEvent('close');
+    await window.getByRole('button', { name: 'Exit application' }).click();
+
+    await closed;
+  });
 });
 
 test.describe('local Journal durability', () => {
