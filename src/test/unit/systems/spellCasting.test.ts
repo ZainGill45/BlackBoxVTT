@@ -529,7 +529,7 @@ describe('D&D spell casting compiler', () => {
         typeLabel: 'Healing',
       },
       {
-        detail: 'Success: The target remains standing.\nFailure: The target falls.',
+        detail: 'Success: The target remains standing.\n\nFailure: The target falls.',
         kind: 'prompt',
         label: 'Spell Save',
         value: 'DC 15 Dexterity Save',

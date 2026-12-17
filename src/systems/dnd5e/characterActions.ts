@@ -335,10 +335,11 @@ export function compileDnd5eCharacterAction(
         previews.push({ label, purpose: step.purpose, stepId: step.id, summary: 'Incomplete' });
         continue;
       }
+      // A blank line keeps each outcome its own paragraph on the chat card.
       const detail = [
         normalize(step.success) ? `Success: ${normalize(step.success)}` : '',
         normalize(step.failure) ? `Failure: ${normalize(step.failure)}` : '',
-      ].filter(Boolean).join('\n') || null;
+      ].filter(Boolean).join('\n\n') || null;
       const value = `DC ${dc} ${titleCase(step.ability)} Save`;
       sections.push({ detail, kind: 'prompt', label, value });
       previews.push({ label, purpose: step.purpose, stepId: step.id, summary: value });

@@ -114,8 +114,12 @@ function SavePromptCard({
         <strong className={styles.rollPromptValue}>{section.value}</strong>
         {section.detail ? (
           <div className={`${styles.messageBody} ${styles.rollPromptDetail}`}>
-            {section.detail.split('\n').map((line, index) => (
-              <span key={`${line}:${index}`}>{line}</span>
+            {/* A blank line starts a new paragraph; a single line break stays
+                inside its paragraph. */}
+            {section.detail.split(/\n\s*\n/).map((paragraph, index) => (
+              <p className={styles.rollPromptParagraph} key={`${index}:${paragraph}`}>
+                {paragraph}
+              </p>
             ))}
           </div>
         ) : null}

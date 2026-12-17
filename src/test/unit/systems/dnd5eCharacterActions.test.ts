@@ -210,7 +210,7 @@ describe('D&D Character Action compilation', () => {
         },
         {
           detail:
-            'Success: The target remains standing.\n' +
+            'Success: The target remains standing.\n\n' +
             'Failure: The target falls prone.',
           kind: 'prompt',
           label: 'Resist',

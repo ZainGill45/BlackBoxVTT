@@ -335,4 +335,25 @@ describe('DiceRollCard', () => {
     expect(screen.getByText('Range: 5 feet')).toBeInTheDocument();
     expect(screen.getByText(/DC 14 DEXTERITY save/)).toBeInTheDocument();
   });
+
+  it('sets each blank-line-separated part of a prompt detail apart as its own paragraph', () => {
+    render(<DiceRollCard card={{
+      category: 'Roll',
+      sections: [{
+        detail:
+          'Success: The creature is not affected.\nIt cannot be targeted again.' +
+          '\n\nFailure: The creature is banished.',
+        kind: 'prompt',
+        label: 'Charisma Saving Throw',
+        value: 'DC 24 Charisma Save',
+      }],
+      title: 'Banishing Roar',
+    }} />);
+
+    const paragraphs = screen.getAllByRole('paragraph');
+    expect(paragraphs.map((paragraph) => paragraph.textContent)).toEqual([
+      'Success: The creature is not affected.\nIt cannot be targeted again.',
+      'Failure: The creature is banished.',
+    ]);
+  });
 });

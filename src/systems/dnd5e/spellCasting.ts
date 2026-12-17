@@ -368,10 +368,11 @@ export function compileDnd5eSpellCast(
         issues.push(issue(step, 'Set a spellcasting ability or use a fixed save DC.'));
         continue;
       }
+      // A blank line keeps each outcome its own paragraph on the chat card.
       const detail = [
         normalize(step.success) ? `Success: ${normalize(step.success)}` : '',
         normalize(step.failure) ? `Failure: ${normalize(step.failure)}` : '',
-      ].filter(Boolean).join('\n') || null;
+      ].filter(Boolean).join('\n\n') || null;
       sections.push({
         detail,
         kind: 'prompt',
