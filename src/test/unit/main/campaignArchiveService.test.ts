@@ -11,7 +11,12 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { backup, DatabaseSync } from 'node:sqlite';
-import { create as createTar, extract as extractTar } from 'tar';
+import {
+  create as createTar,
+  extract as extractTar,
+  list as listTar,
+  WriteEntry,
+} from 'tar';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AssetRepository } from '../../../main/assetRepository';
 import {
@@ -116,19 +121,22 @@ async function layUnreadableCampaign(
   return directory;
 }
 
-/** Unpacks an exported archive, lets the test change it, and packs it again. */
+/**
+ * Unpacks an exported archive, lets the test change it, and packs it again,
+ * followed by any extra entries made in memory.
+ */
 async function repackArchive(
   archivePath: string,
   temporaryDirectory: string,
   label: string,
   change: (directory: string) => Promise<void> | void,
+  extraEntries: readonly WriteEntry[] = [],
 ): Promise<string> {
   const directory = path.join(temporaryDirectory, label);
   await mkdir(directory);
   await extractTar({
     cwd: directory,
     file: archivePath,
-    gzip: true,
     strict: true,
   });
   await change(directory);
@@ -144,9 +152,20 @@ async function repackArchive(
       portable: true,
       strict: true,
     },
-    ['export.json', 'campaign.sqlite', 'content/assets'],
+    ['export.json', 'campaign.sqlite', 'content/assets', ...extraEntries],
   );
   return repackedPath;
+}
+
+async function listedEntries(archivePath: string): Promise<string[]> {
+  const entries: string[] = [];
+  await listTar({
+    file: archivePath,
+    onEntry: (entry) => {
+      entries.push(`${entry.type} ${entry.path}`);
+    },
+  });
+  return entries;
 }
 
 async function declareFormat(
@@ -358,7 +377,6 @@ describe('CampaignArchiveService', () => {
     await extractTar({
       cwd: inspectionDirectory,
       file: archivePath,
-      gzip: true,
       strict: true,
     });
     expect(JSON.parse(await readFile(
@@ -468,6 +486,73 @@ describe('CampaignArchiveService', () => {
   it('rejects malformed archives without installing a campaign', async () => {
     const { archivePath, campaigns, service } = await fixture();
     await writeFile(archivePath, 'not an archive');
+
+    await expect(service.importCampaign()).resolves.toEqual({
+      error: {
+        code: 'invalid_archive',
+        message: 'The selected campaign archive is invalid or incomplete.',
+      },
+      ok: false,
+    });
+    const listed = await campaigns.list();
+    expect(listed.ok ? listed.value.map((campaign) => campaign.id) : []).toEqual([
+      sourceId,
+    ]);
+  });
+
+  /* Import unpacks a file the Game Master picked, so its bytes are untrusted:
+     only the campaign layout's own files and folders may come out of it. */
+  it.each([
+    {
+      entry: () =>
+        new WriteEntry({
+          linkpath: '../../outside.txt',
+          path: 'content/assets/escape',
+          type: 'SymbolicLink',
+        }),
+      label: 'a symbolic link',
+      packed: 'SymbolicLink content/assets/escape',
+    },
+    {
+      entry: () =>
+        new WriteEntry({
+          linkpath: 'campaign.sqlite',
+          path: 'content/assets/linked',
+          type: 'Link',
+        }),
+      label: 'a hard link',
+      packed: 'Link content/assets/linked',
+    },
+    {
+      entry: () => new WriteEntry({ path: '../outside.txt' }, 'escaped'),
+      label: 'a path that climbs out of the archive',
+      packed: 'File ../outside.txt',
+    },
+    {
+      entry: () => new WriteEntry({ path: 'notes.txt' }, 'stray'),
+      label: 'a file outside the campaign layout',
+      packed: 'File notes.txt',
+    },
+    {
+      entry: () => new WriteEntry({ path: 'export.json' }, '{}'),
+      label: 'a second export manifest',
+      packed: 'File export.json',
+    },
+  ])('refuses an archive holding $label', async ({ entry, packed }) => {
+    const { archivePath, campaigns, dialogs, service, temporaryDirectory } =
+      await fixture();
+    await service.exportCampaign({ id: sourceId });
+    const hostilePath = await repackArchive(
+      archivePath,
+      temporaryDirectory,
+      'hostile',
+      () => undefined,
+      [entry()],
+    );
+    expect(
+      (await listedEntries(hostilePath)).filter((item) => item === packed),
+    ).toHaveLength(packed === 'File export.json' ? 2 : 1);
+    dialogs.chooseImportPath.mockResolvedValueOnce(hostilePath);
 
     await expect(service.importCampaign()).resolves.toEqual({
       error: {
@@ -625,7 +710,6 @@ describe('CampaignArchiveService', () => {
     await extractTar({
       cwd: strippedDirectory,
       file: archivePath,
-      gzip: true,
       strict: true,
     });
     const assetDirectory = path.join(strippedDirectory, 'content', 'assets');
@@ -666,7 +750,6 @@ describe('CampaignArchiveService', () => {
     await extractTar({
       cwd: foreignDirectory,
       file: archivePath,
-      gzip: true,
       strict: true,
     });
     const connection = new DatabaseSync(

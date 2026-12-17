@@ -250,9 +250,8 @@ async function inspectArchive(archivePath: string): Promise<void> {
   let expandedBytes = 0;
   await listTar({
     file: archivePath,
-    gzip: true,
     maxDecompressionRatio: 100,
-    onReadEntry: (entry) => {
+    onEntry: (entry) => {
       const entryPath = validateArchiveEntry(entry);
       if (entries.has(entryPath)) {
         throw new Error(`Archive contains a duplicate entry: ${entryPath}`);
@@ -658,10 +657,9 @@ export class CampaignArchiveService {
           cwd: extractedDirectory,
           file: archivePath,
           filter: (_entryPath, entry) => {
-            validateArchiveEntry(entry as ReadEntry);
+            validateArchiveEntry(entry);
             return true;
           },
-          gzip: true,
           maxDecompressionRatio: 100,
           maxDepth: 3,
           preserveOwner: false,
