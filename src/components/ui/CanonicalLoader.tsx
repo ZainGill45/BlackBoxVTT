@@ -29,7 +29,10 @@ export function CanonicalLoader({
       aria-busy="true"
     >
       <div className={styles.surface}>
-        <div className={styles.bars} aria-hidden="true">
+        <div className={styles.cube} aria-hidden="true">
+          <span />
+          <span />
+          <span />
           <span />
           <span />
           <span />

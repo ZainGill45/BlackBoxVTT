@@ -21,8 +21,8 @@
   box-shadow: none;
 }
 
-.loader[data-mode="inline"] .bars {
-  height: 2.5rem;
+.loader[data-mode="inline"] .cube {
+  --cube-size: 2.5rem;
 }
 
 .loader[data-mode="inline"] .track {
@@ -43,26 +43,66 @@
   text-align: center;
 }
 
-.bars {
-  display: flex;
-  height: 3rem;
-  align-items: center;
-  gap: var(--space-1);
+.cube {
+  --cube-size: 5.75rem;
+  /* The cube is seen from a fixed corner-on view, in perspective. It rolls
+     about axes that never point at the viewer, so no frame shows a single
+     face and flattens the cube into a square. */
+  --cube-view: perspective(calc(var(--cube-size) * 5)) rotateX(-30deg) rotateY(45deg);
+  position: relative;
+  width: var(--cube-size);
+  height: var(--cube-size);
+  /* A turning cube's corners reach past its box; the margin keeps them clear
+     of the progress track and the surface edge. */
+  margin: calc(var(--cube-size) / 2);
+  transform-style: preserve-3d;
+  animation: loader-cube 1.6s ease-in-out infinite;
 }
 
-.bars span {
-  width: 0.5rem;
-  height: 1.25rem;
-  background: linear-gradient(180deg, var(--color-text), var(--color-text-subtle));
-  animation: loader-bar 900ms ease-in-out infinite alternate;
+/* Opposite faces share a shade, so the cube reads as one solid while it turns. */
+.cube span {
+  position: absolute;
+  inset: 0;
+  background: var(--color-loader-face-dark);
+  border: var(--border-width) solid var(--color-loader-edge);
 }
 
-.bars span:nth-child(2) {
-  animation-delay: -300ms;
+.cube span:nth-child(2),
+.cube span:nth-child(3) {
+  background: var(--color-loader-face);
 }
 
-.bars span:nth-child(3) {
-  animation-delay: -600ms;
+.cube span:nth-child(4),
+.cube span:nth-child(5) {
+  background: var(--color-loader-face-light);
+}
+
+.cube span:nth-child(1) {
+  transform: translateZ(calc(var(--cube-size) / -2)) rotateY(180deg);
+}
+
+.cube span:nth-child(2) {
+  transform: rotateY(-270deg) translateX(50%);
+  transform-origin: top right;
+}
+
+.cube span:nth-child(3) {
+  transform: rotateY(270deg) translateX(-50%);
+  transform-origin: center left;
+}
+
+.cube span:nth-child(4) {
+  transform: rotateX(90deg) translateY(-50%);
+  transform-origin: top center;
+}
+
+.cube span:nth-child(5) {
+  transform: rotateX(-90deg) translateY(50%);
+  transform-origin: bottom center;
+}
+
+.cube span:nth-child(6) {
+  transform: translateZ(calc(var(--cube-size) / 2));
 }
 
 .track {
@@ -86,13 +126,28 @@
   animation: loader-progress 1.2s ease-in-out infinite;
 }
 
-@keyframes loader-bar {
-  from {
-    height: 0.75rem;
+/* Four quarter-turn rolls, alternating axes. The last pose is a half turn
+   about the vertical axis, which looks identical because opposite faces share
+   a shade, so the loop has no visible seam. */
+@keyframes loader-cube {
+  0% {
+    transform: var(--cube-view) rotateX(0deg) rotateZ(0deg);
   }
 
-  to {
-    height: 2.5rem;
+  25% {
+    transform: var(--cube-view) rotateX(90deg) rotateZ(0deg);
+  }
+
+  50% {
+    transform: var(--cube-view) rotateX(90deg) rotateZ(90deg);
+  }
+
+  75% {
+    transform: var(--cube-view) rotateX(180deg) rotateZ(90deg);
+  }
+
+  100% {
+    transform: var(--cube-view) rotateX(180deg) rotateZ(180deg);
   }
 }
 
@@ -107,7 +162,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .bars span,
+  /* Held at its opening pose so it still reads as a cube. */
+  .cube {
+    animation: none;
+    transform: var(--cube-view);
+  }
+
   .progress[data-indeterminate="true"] {
     animation: none;
   }

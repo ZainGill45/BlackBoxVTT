@@ -71,6 +71,9 @@
   --palette-alpha-white-70: rgb(255 255 255 / 70%);
   --palette-alpha-neutral-850: rgb(24 24 24 / 92%);
   --palette-alpha-neutral-800: rgb(31 31 31 / 96%);
+  --palette-alpha-glass-light: rgb(59 59 59 / 55%);
+  --palette-alpha-glass: rgb(36 36 36 / 55%);
+  --palette-alpha-glass-dark: rgb(8 8 8 / 55%);
   --palette-alpha-overlay: rgb(18 18 18 / 94%);
   --palette-alpha-overlay-hover: rgb(29 29 29 / 96%);
   --palette-alpha-overlay-active: rgb(37 37 37 / 98%);
@@ -134,6 +137,10 @@
 
   /* Purpose-specific chrome tokens. Authored canvas colors remain data. */
   --color-loading-backdrop: var(--palette-black-950);
+  --color-loader-face-light: var(--palette-alpha-glass-light);
+  --color-loader-face: var(--palette-alpha-glass);
+  --color-loader-face-dark: var(--palette-alpha-glass-dark);
+  --color-loader-edge: var(--color-border-strong);
   --color-modal-backdrop: var(--palette-alpha-black-72);
   --color-preview-highlight: var(--palette-alpha-white-4);
   --color-preview-glow: var(--palette-alpha-white-6);
