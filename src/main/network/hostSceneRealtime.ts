@@ -76,7 +76,6 @@ export class HostSceneRealtime {
   private readonly hostShapePreviewRateLimiter: LatestSnapshotRateLimiter<
     ShapePreviewUpdate
   >;
-  private readonly lastTransformPreviewAt = new Map<string, number>();
   private readonly measurementRateLimiters = new Map<
     string,
     LatestSnapshotRateLimiter<{
@@ -89,6 +88,15 @@ export class HostSceneRealtime {
   private readonly scenes: CampaignSceneService;
   private readonly sendUdp: HostSceneRealtimeOptions['sendUdp'];
   private transformPreviewRate: number;
+  /**
+   * One limiter per connection that owns a drag, or `null` for the Game
+   * Master. A preview that arrives inside the rate window is held rather than
+   * dropped, so the position a drag pauses at always reaches the table.
+   */
+  private readonly transformPreviewRateLimiters = new Map<
+    HostClient | null,
+    LatestSnapshotRateLimiter<SceneTransformPreviewDelta>
+  >();
   private readonly transformSources = new Map<string, HostClient | null>();
   private readonly warn: (message: string, error?: unknown) => void;
 
@@ -136,6 +144,9 @@ export class HostSceneRealtime {
     this.hostDrawingPreviewRateLimiter.rateChanged();
     this.hostShapePreviewRateLimiter.rateChanged();
     for (const limiter of this.measurementRateLimiters.values()) {
+      limiter.rateChanged();
+    }
+    for (const limiter of this.transformPreviewRateLimiters.values()) {
       limiter.rateChanged();
     }
     for (const client of this.clients) {
@@ -404,8 +415,10 @@ export class HostSceneRealtime {
     if (source?.user) {
       this.events.onTransformStarted({ ...started, campaignId: input.campaignId });
     }
+    /* The player dragging already draws the drag locally; an echo would arrive
+       a round trip late and pull the object back behind the cursor. */
     for (const client of this.clients) {
-      if (client.state === 'ready' && client.user) {
+      if (client !== source && client.state === 'ready' && client.user) {
         writeEnvelope(
           client.socket as unknown as Socket,
           'server.scene_transform_started',
@@ -452,20 +465,46 @@ export class HostSceneRealtime {
     input: SceneTransformPreviewDelta,
     source: HostClient | null = null,
   ): void {
-    if (!this.activeTransformOperations.has(input.operationId)) {
+    if (!this.ownsActiveTransform(input.operationId, source)) {
       return;
     }
-    const registeredSource = this.transformSources.get(input.operationId);
-    if (source && registeredSource !== source) {
+    this.transformPreviewRateLimiterFor(source).push(structuredClone(input));
+  }
+
+  private ownsActiveTransform(
+    operationId: string,
+    source: HostClient | null,
+  ): boolean {
+    return (
+      this.activeTransformOperations.has(operationId) &&
+      (!source || this.transformSources.get(operationId) === source)
+    );
+  }
+
+  private transformPreviewRateLimiterFor(
+    source: HostClient | null,
+  ): LatestSnapshotRateLimiter<SceneTransformPreviewDelta> {
+    const existing = this.transformPreviewRateLimiters.get(source);
+    if (existing) {
+      return existing;
+    }
+    const limiter = new LatestSnapshotRateLimiter<SceneTransformPreviewDelta>(
+      () => this.transformPreviewRate,
+      (input) => this.relayTransformPreview(input, source),
+    );
+    this.transformPreviewRateLimiters.set(source, limiter);
+    return limiter;
+  }
+
+  private relayTransformPreview(
+    input: SceneTransformPreviewDelta,
+    source: HostClient | null,
+  ): void {
+    /* A held preview leaves up to one interval later, by which time the drag
+       may have been committed or cancelled. */
+    if (!this.ownsActiveTransform(input.operationId, source)) {
       return;
     }
-    const now = Date.now();
-    const sourceKey = source?.user?.id ?? 'gm';
-    const lastAt = this.lastTransformPreviewAt.get(sourceKey) ?? 0;
-    if (now - lastAt < 1000 / this.transformPreviewRate) {
-      return;
-    }
-    this.lastTransformPreviewAt.set(sourceKey, now);
     this.scenes.refreshTransform(input.operationId, source?.user?.id);
     if (source?.user) {
       this.events.onTransformPreview(input);
@@ -481,6 +520,7 @@ export class HostSceneRealtime {
     });
     for (const client of this.clients) {
       if (
+        client !== source &&
         client.state === 'ready' &&
         client.user &&
         !client.udpRecoveryStartedAt
@@ -546,6 +586,8 @@ export class HostSceneRealtime {
   }
 
   removeClient(client: HostClient): void {
+    this.transformPreviewRateLimiters.get(client)?.clear();
+    this.transformPreviewRateLimiters.delete(client);
     if (!client.user) {
       return;
     }
@@ -597,7 +639,10 @@ export class HostSceneRealtime {
     this.activeTransformOperations.clear();
     this.cancelledTransformOperations.clear();
     this.transformSources.clear();
-    this.lastTransformPreviewAt.clear();
+    for (const limiter of this.transformPreviewRateLimiters.values()) {
+      limiter.clear();
+    }
+    this.transformPreviewRateLimiters.clear();
   }
 
   private async readActiveScene(): Promise<SceneRecord | null> {
