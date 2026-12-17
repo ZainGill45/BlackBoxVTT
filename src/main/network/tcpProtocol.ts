@@ -14,6 +14,7 @@ import {
 import {
   MAX_TRANSFORM_PREVIEW_RATE,
   MAX_DRAWING_PREVIEW_POINTS,
+  MAX_DRAWING_PREVIEW_STROKE_POINTS,
   MIN_TRANSFORM_PREVIEW_RATE,
   NETWORK_PROTOCOL_VERSION,
 } from '../../shared/network';
@@ -166,10 +167,18 @@ const drawingPreviewSchema = z
     reliable: z.literal(true),
     sceneId: z.string().uuid(),
     sequence: z.number().int().min(0).max(0xffff_ffff),
+    start: z.number().int().min(0),
     style: sceneDrawingStyleSchema,
   })
   .strict()
   .superRefine((input, context) => {
+    if (input.start + input.points.length > MAX_DRAWING_PREVIEW_STROKE_POINTS) {
+      context.addIssue({
+        code: 'custom',
+        message: 'The drawing preview reaches past the longest live stroke.',
+        path: ['start'],
+      });
+    }
     if (
       (input.active && input.points.length === 0) ||
       (!input.active && input.points.length !== 0)

@@ -449,6 +449,7 @@ export class NetworkManager extends EventEmitter {
       ...(input.reliable ? { reliable: true } : {}),
       sceneId: input.sceneId,
       sequence: input.sequence,
+      start: input.start,
       style: input.style,
     });
   }

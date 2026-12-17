@@ -155,6 +155,7 @@ function drawingPreview(
     points: [{ x: 10, y: 20 }],
     sceneId,
     sequence: 1,
+    start: 0,
     style: {
       edge: 'hard',
       fillColor: '#000000',

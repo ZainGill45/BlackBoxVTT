@@ -123,6 +123,7 @@ function drawingPreview(sequence: number): DrawingPreviewUpdate {
     points: [{ x: 100 + sequence, y: 100 }],
     sceneId: '11111111-1111-4111-8111-111111111111',
     sequence,
+    start: sequence - 1,
     style: {
       edge: 'hard',
       fillColor: '#ffffff',

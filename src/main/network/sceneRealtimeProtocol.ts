@@ -1,5 +1,6 @@
 import {
   MAX_DRAWING_PREVIEW_POINTS,
+  MAX_DRAWING_PREVIEW_STROKE_POINTS,
   type DrawingPreviewEvent,
   type DrawingPreviewUpdate,
   type ShapePreviewEvent,
@@ -47,14 +48,21 @@ function parseObject(payload: Buffer): Record<string, unknown> {
 function decodeDrawingBase(
   value: Record<string, unknown>,
 ): ClientDrawingPreview {
-  const points = Array.isArray(value.points)
-    ? value.points
-        .map((point) => sceneDrawingPointSchema.safeParse(point))
-        .filter((result) => result.success)
-        .map((result) => result.data)
-    : [];
+  /* Every point is kept or the update is refused: points are placed by their
+     position after `start`, so dropping one would shift the rest. */
+  const parsedPoints = Array.isArray(value.points)
+    ? value.points.map((point) => sceneDrawingPointSchema.safeParse(point))
+    : null;
+  const points = parsedPoints?.every((result) => result.success)
+    ? parsedPoints.map((result) => result.data)
+    : null;
   const style = sceneDrawingStyleSchema.safeParse(value.style);
   if (
+    !points ||
+    typeof value.start !== 'number' ||
+    !Number.isInteger(value.start) ||
+    value.start < 0 ||
+    value.start + points.length > MAX_DRAWING_PREVIEW_STROKE_POINTS ||
     typeof value.active !== 'boolean' ||
     typeof value.closed !== 'boolean' ||
     (value.kind !== 'freeform' && value.kind !== 'polyline') ||
@@ -80,6 +88,7 @@ function decodeDrawingBase(
     points,
     sceneId: value.sceneId,
     sequence: value.sequence,
+    start: value.start,
     style: style.data,
   };
 }

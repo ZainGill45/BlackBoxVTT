@@ -2,11 +2,32 @@ import { describe, expect, it } from 'vitest';
 import {
   advancePolyline,
   appendFreeformPoint,
-  compactPreviewPoints,
+  applyPreviewStrokeTail,
   createSceneDrawing,
+  previewStrokeTail,
   smoothFreeform,
+  type PreviewStroke,
 } from '../../../../../features/play/canvas/scenePaintInteraction';
-import type { SceneDrawingStyle } from '../../../../../shared/scenes';
+import { MAX_DRAWING_PREVIEW_POINTS } from '../../../../../shared/network';
+import type {
+  SceneDrawingPoint,
+  SceneDrawingStyle,
+} from '../../../../../shared/scenes';
+
+/** What a watcher holds after receiving the tail of `points` as it stood. */
+function receiveTail(
+  watcher: PreviewStroke,
+  points: readonly SceneDrawingPoint[],
+): void {
+  const tail = previewStrokeTail(points);
+  expect(tail.points.length).toBeLessThanOrEqual(MAX_DRAWING_PREVIEW_POINTS);
+  applyPreviewStrokeTail(watcher, tail.start, tail.points);
+}
+
+const hundredths = ({ x, y }: SceneDrawingPoint) => ({
+  x: Math.round(x * 100) / 100,
+  y: Math.round(y * 100) / 100,
+});
 
 const style: SceneDrawingStyle = {
   edge: 'hard',
@@ -61,12 +82,50 @@ describe('scene paint interaction', () => {
     expect(drawing.style.fillEnabled).toBe(true);
   });
 
-  it('compacts previews while preserving both endpoints', () => {
-    const points = Array.from({ length: 20 }, (_, x) => ({ x, y: x * 2 }));
-    const compacted = compactPreviewPoints(points, 5);
-    expect(compacted).toHaveLength(5);
-    expect(compacted[0]).toEqual(points[0]);
-    expect(compacted.at(-1)).toEqual(points.at(-1));
+  it('lets a watcher rebuild a long live stroke point for point despite lost updates', () => {
+    const stroke = Array.from({ length: 300 }, (_, index) => ({
+      x: index * 1.234567891,
+      y: Math.sin(index / 7) * 98.76543219,
+    }));
+    const watcher: PreviewStroke = { indices: [], points: [] };
+
+    // An update every three new points; every other one is lost on the way,
+    // though the last one arrives.
+    for (let end = 3, sent = 0; end <= stroke.length; end += 3, sent += 1) {
+      if (sent % 2 === 0 || end === stroke.length) {
+        receiveTail(watcher, stroke.slice(0, end));
+      }
+    }
+
+    expect(watcher.points).toEqual(stroke.map(hundredths));
+  });
+
+  it('follows a Polyline vertex being removed from the live stroke', () => {
+    const vertices = [
+      { x: 0, y: 0 },
+      { x: 40, y: 0 },
+      { x: 40, y: 40 },
+      { x: 0, y: 40 },
+    ];
+    const watcher: PreviewStroke = { indices: [], points: [] };
+
+    receiveTail(watcher, vertices);
+    receiveTail(watcher, vertices.slice(0, 3));
+
+    expect(watcher.points).toEqual(vertices.slice(0, 3));
+  });
+
+  it('keeps what a watcher already has when more updates are lost than the overlap covers', () => {
+    const stroke = Array.from({ length: 60 }, (_, x) => ({ x, y: 0 }));
+    const watcher: PreviewStroke = { indices: [], points: [] };
+
+    receiveTail(watcher, stroke.slice(0, 16));
+    receiveTail(watcher, stroke);
+
+    expect(watcher.points).toEqual([
+      ...stroke.slice(0, 16),
+      ...stroke.slice(60 - MAX_DRAWING_PREVIEW_POINTS),
+    ]);
   });
 
   it('filters coarse Freeform jitter without moving its endpoints', () => {

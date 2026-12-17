@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   MAX_DRAWING_PREVIEW_POINTS,
+  MAX_DRAWING_PREVIEW_STROKE_POINTS,
   MAX_TRANSFORM_PREVIEW_RATE,
 } from '../../../../shared/network';
 import {
@@ -135,8 +136,10 @@ describe('UDP protocol security primitives', () => {
     ).toEqual(payload);
   });
 
-  it('keeps a maximum live drawing snapshot below the datagram safety limit', () => {
+  it('keeps the largest live drawing update below the datagram safety limit', () => {
     const credentials = createUdpSessionCredentials();
+    // The longest values an update can hold: live previews carry coordinates
+    // in hundredths of a scene pixel, and the relayed copy names its source.
     const payload = Buffer.from(
       JSON.stringify({
         active: true,
@@ -146,19 +149,21 @@ describe('UDP protocol security primitives', () => {
         operationId: '33333333-3333-4333-8333-333333333333',
         points: Array.from(
           { length: MAX_DRAWING_PREVIEW_POINTS },
-          (_, index) => ({ x: index * 12.5, y: index * -6.25 }),
+          () => ({ x: -19_999.99, y: -19_999.99 }),
         ),
         sceneId: '11111111-1111-4111-8111-111111111111',
-        sequence: 42,
+        sequence: 0xffff_ffff,
+        sourceId: '22222222-2222-4222-8222-222222222222',
+        start: MAX_DRAWING_PREVIEW_STROKE_POINTS - MAX_DRAWING_PREVIEW_POINTS,
         style: {
           edge: 'soft',
           fillColor: '#ffffff',
           fillEnabled: false,
-          fillOpacity: 0.25,
-          hardness: 0.25,
+          fillOpacity: 0.30000000000000004,
+          hardness: 0.30000000000000004,
           strokeColor: '#ffffff',
-          strokeOpacity: 1,
-          strokeWidth: 256,
+          strokeOpacity: 0.30000000000000004,
+          strokeWidth: 255.55555555555554,
         },
       }),
     );
@@ -167,8 +172,8 @@ describe('UDP protocol security primitives', () => {
       credentials.sessionId,
       credentials.epoch,
       2n,
-      udpMessageTypes.clientDrawingPreview,
-      credentials.clientToServer,
+      udpMessageTypes.serverDrawingPreview,
+      credentials.serverToClient,
       payload,
     );
 

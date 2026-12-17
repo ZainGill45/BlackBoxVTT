@@ -24,14 +24,17 @@ import type {
 } from './scenes';
 import type { CampaignSystemState } from './gameSystems';
 
-export const NETWORK_PROTOCOL_VERSION = 31 as const;
+export const NETWORK_PROTOCOL_VERSION = 32 as const;
 export const DEFAULT_SERVER_PORT = 30_000;
 export const DEFAULT_TRANSFORM_PREVIEW_RATE = 60;
 export const MIN_TRANSFORM_PREVIEW_RATE = 32;
 export const MAX_TRANSFORM_PREVIEW_RATE = 128;
 export const MAX_MANAGED_USERS = 20;
 export const MAX_MEASUREMENT_POINTS = 64;
+/** Points one live drawing update carries: the newest part of the stroke. */
 export const MAX_DRAWING_PREVIEW_POINTS = 16;
+/** How far into its stroke a live drawing update may reach. */
+export const MAX_DRAWING_PREVIEW_STROKE_POINTS = 65_536;
 
 export const networkIpcChannels = {
   acceptTrust: 'network:accept-trust',
@@ -292,7 +295,14 @@ export interface MeasurementEvent extends MeasurementUpdate {
   sourceId: string;
 }
 
-/** Latest, deliberately compact live drawing snapshot. Durable drawings use TCP. */
+/**
+ * The newest part of a live stroke. Durable drawings use TCP.
+ *
+ * `points` are the stroke from index `start` to its current end. A watcher
+ * keeps the points it already has before `start` and replaces the rest, so a
+ * long stroke arrives whole a few points at a time, and each update overlaps
+ * the previous ones enough to cover one that was lost.
+ */
 export interface DrawingPreviewUpdate {
   active: boolean;
   campaignId: string;
@@ -305,6 +315,7 @@ export interface DrawingPreviewUpdate {
   reliable?: boolean;
   sceneId: string;
   sequence: number;
+  start: number;
   style: SceneDrawingStyle;
 }
 

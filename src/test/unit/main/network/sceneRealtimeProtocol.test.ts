@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { MAX_DRAWING_PREVIEW_STROKE_POINTS } from '../../../../shared/network';
 import {
   decodeClientDrawingPreview,
   decodeClientShapePreview,
@@ -32,6 +33,7 @@ const clientDrawing = {
   points: [{ x: 10, y: 20 }],
   sceneId: '55555555-5555-4555-8555-555555555555',
   sequence: 42,
+  start: 120,
   style,
 };
 
@@ -49,6 +51,7 @@ describe('scene realtime UDP codec', () => {
       points: clientDrawing.points,
       sceneId: clientDrawing.sceneId,
       sequence: clientDrawing.sequence,
+      start: clientDrawing.start,
       style: clientDrawing.style,
     });
 
@@ -161,6 +164,25 @@ describe('scene realtime UDP codec', () => {
         Buffer.from(JSON.stringify({ ...clientDrawing, points: [] })),
       ),
     ).toThrow();
+    // Points are placed by position after `start`, so one bad point cannot be
+    // dropped without shifting the rest.
+    expect(() =>
+      decodeClientDrawingPreview(
+        Buffer.from(
+          JSON.stringify({
+            ...clientDrawing,
+            points: [{ x: 10, y: 20 }, { x: 'far', y: 0 }, { x: 30, y: 40 }],
+          }),
+        ),
+      ),
+    ).toThrow();
+    for (const start of [-1, 1.5, MAX_DRAWING_PREVIEW_STROKE_POINTS]) {
+      expect(() =>
+        decodeClientDrawingPreview(
+          Buffer.from(JSON.stringify({ ...clientDrawing, start })),
+        ),
+      ).toThrow();
+    }
     expect(() =>
       decodeServerDrawingPreview(
         Buffer.from(

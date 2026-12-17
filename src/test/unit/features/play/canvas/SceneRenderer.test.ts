@@ -34,6 +34,7 @@ import { CANONICAL_MAP_ID } from '../../../../../shared/scenes';
 import { SceneRenderer } from '../../../../../features/play/canvas/SceneRenderer';
 import { DEFAULT_SHAPE_SETTINGS } from '../../../../../features/play/shapeSettings';
 import { strokeDrawingPath } from '../../../../../features/play/canvas/sceneDrawingRenderer';
+import { previewStrokeTail } from '../../../../../features/play/canvas/scenePaintInteraction';
 import { selectedSceneTargets } from '../../../../../features/play/canvas/sceneSelection';
 import {
   rotationHandle,
@@ -682,6 +683,121 @@ describe('SceneRenderer', () => {
     expect(onDrawingPreview).toHaveBeenLastCalledWith(
       expect.objectContaining({ active: false, reliable: true }),
     );
+  });
+
+  it('draws a watcher every vertex of a live stroke longer than one update', () => {
+    const current = scene();
+    renderer.setScene(current, null);
+    const vertices = Array.from({ length: 40 }, (_, index) => ({
+      x: 400 + index * 20,
+      y: index % 2 === 0 ? 300 : 360,
+    }));
+
+    for (let end = 1; end <= vertices.length; end += 1) {
+      renderer.showDrawingPreview({
+        ...previewStrokeTail(vertices.slice(0, end)),
+        active: true,
+        campaignId: '99999999-9999-4999-8999-999999999999',
+        closed: false,
+        kind: 'polyline',
+        layer: 'token',
+        operationId: '33333333-3333-4333-8333-333333333333',
+        sceneId: current.id,
+        sequence: end,
+        sourceId: '22222222-2222-4222-8222-222222222222',
+        style: {
+          edge: 'hard',
+          fillColor: '#ffffff',
+          fillEnabled: false,
+          fillOpacity: 0.25,
+          hardness: 1,
+          strokeColor: '#ffffff',
+          strokeOpacity: 1,
+          strokeWidth: 6,
+        },
+      });
+    }
+
+    const state = renderer as unknown as {
+      camera: Parameters<typeof sceneToScreen>[0];
+      remotePaintGraphics: Graphics;
+      viewport: Parameters<typeof sceneToScreen>[1];
+    };
+    expect(
+      state.remotePaintGraphics.calls
+        .filter((call) => call.op === 'moveTo' || call.op === 'lineTo')
+        .map((call) => call.args),
+    ).toEqual(
+      vertices.map((vertex) => {
+        const screen = sceneToScreen(state.camera, state.viewport, vertex);
+        return [screen.x, screen.y];
+      }),
+    );
+  });
+
+  it('keeps a live stroke held still alive for watchers until it is released', async () => {
+    const current = scene();
+    const activeSentAt: number[] = [];
+    const onDrawingPreview = vi.fn((preview: { active: boolean }) => {
+      if (preview.active) activeSentAt.push(Date.now());
+    });
+    renderer.setScene(current, null);
+    renderer.setInteraction({
+      activeLayer: 'map',
+      actorId: null,
+      editable: false,
+      networkUpdateRate: 32,
+      onCommit: async (state: SceneObjectState) => ({
+        ...current,
+        ...state,
+        revision: 1,
+      }),
+      onDrawingPreview,
+      paintEnabled: true,
+      paintKind: 'freeform',
+      paintStyle: {
+        edge: 'hard',
+        fillColor: '#ffffff',
+        fillEnabled: false,
+        fillOpacity: 0.25,
+        hardness: 1,
+        strokeColor: '#ffffff',
+        strokeOpacity: 1,
+        strokeWidth: 12,
+      },
+    });
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-08-02T00:00:00.000Z'));
+
+    element.dispatchEvent(pointerEvent('pointerdown', {
+      button: 0,
+      clientX: 300,
+      clientY: 250,
+    }));
+    element.dispatchEvent(pointerEvent('pointermove', {
+      button: -1,
+      clientX: 320,
+      clientY: 260,
+    }));
+    // The pointer stays down and still for longer than a watcher waits.
+    await vi.advanceTimersByTimeAsync(4_000);
+
+    // Watchers drop a live stroke after 1.5 seconds without news of it.
+    const heardAt = [...activeSentAt, Date.now()];
+    const silences = heardAt.slice(1).map((at, index) => at - heardAt[index]);
+    expect(Math.max(...silences)).toBeLessThan(1_500);
+
+    element.dispatchEvent(pointerEvent('pointerup', {
+      button: 0,
+      clientX: 320,
+      clientY: 260,
+    }));
+    const callsAtRelease = onDrawingPreview.mock.calls.length;
+    expect(onDrawingPreview).toHaveBeenLastCalledWith(
+      expect.objectContaining({ active: false }),
+    );
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(onDrawingPreview).toHaveBeenCalledTimes(callsAtRelease);
   });
 
   it('previews fog locally but commits both fog tools only on release', async () => {

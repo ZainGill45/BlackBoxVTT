@@ -314,6 +314,57 @@ test.describe('scene synchronization', () => {
       .toBeGreaterThan(0.0005);
   });
 
+  test('mirrors a whole live paint stroke, held still, before committing it', async () => {
+    await gm.window.getByRole('button', { name: 'Paint' }).click();
+    const before = await playerFrame();
+    const box = await stage(gm.window).boundingBox();
+    if (!box) {
+      throw new Error('The Game Master stage has no layout box.');
+    }
+    // A wave many times longer than one live update carries. A preview that
+    // thinned the stroke to a handful of evenly spaced points would land on
+    // its crossings and flatten it.
+    const origin = { x: box.x + centre.x - 180, y: box.y + centre.y };
+    await gm.window.mouse.move(origin.x, origin.y);
+    await gm.window.mouse.down();
+    for (let step = 1; step <= 120; step += 1) {
+      await gm.window.mouse.move(
+        origin.x + step * 3,
+        origin.y + 40 * Math.sin((step * Math.PI) / 8),
+      );
+      await gm.window.waitForTimeout(20);
+    }
+    // The pen rests on the stage for longer than a watcher waits for news.
+    await gm.window.waitForTimeout(2_500);
+    const live = await playerFrame();
+    expect(
+      pixelDifferenceRatio(before, live),
+      'the resting live stroke vanished from the player stage',
+    ).toBeGreaterThan(0.0005);
+    expect((await readScene(gm.window, CAMPAIGN)).drawings.token).toEqual([]);
+
+    await gm.window.mouse.up();
+    await expect
+      .poll(async () => (await readScene(gm.window, CAMPAIGN)).drawings.token.length, {
+        message: 'the live stroke never became a durable drawing',
+      })
+      .toBe(1);
+    // Once committed, the player's stage should barely differ from what the
+    // live preview already showed.
+    await expect
+      .poll(
+        async () => {
+          const committed = await playerFrame();
+          return (
+            pixelDifferenceRatio(live, committed) /
+            pixelDifferenceRatio(before, committed)
+          );
+        },
+        { message: 'the live stroke did not match the committed drawing' },
+      )
+      .toBeLessThan(0.25);
+  });
+
   test('keeps new shapes below images through synchronized layer transfers and restart', async () => {
     await gm.window.getByRole('button', { name: 'Token layer' }).click();
     await dropAssetOnStage(gm.window, 'map.png', {

@@ -10,7 +10,6 @@ import type { GifSource } from 'pixi.js/gif';
 import {
   DEFAULT_TRANSFORM_PREVIEW_RATE,
   MAX_TRANSFORM_PREVIEW_RATE,
-  MAX_DRAWING_PREVIEW_POINTS,
   MAX_MEASUREMENT_POINTS,
   type DrawingPreviewEvent,
   type DrawingPreviewUpdate,
@@ -138,8 +137,10 @@ import {
 import {
   advancePolyline,
   appendFreeformPoint,
-  compactPreviewPoints,
+  applyPreviewStrokeTail,
   createSceneDrawing,
+  previewStrokeTail,
+  type PreviewStroke,
 } from './scenePaintInteraction';
 import {
   activeMeasurementUpdate,
@@ -201,6 +202,9 @@ const ANIMATION_FRAME_MS = 16;
 const MEASUREMENT_UPDATE_INTERVAL_MS = 1_000 / MAX_TRANSFORM_PREVIEW_RATE;
 const MEASUREMENT_KEEPALIVE_MS = 500;
 const MEASUREMENT_EXPIRY_MS = 1_500;
+// Watchers drop a live stroke after MEASUREMENT_EXPIRY_MS without news of it,
+// so a stroke held still is re-sent well inside that window.
+const PAINT_PREVIEW_KEEPALIVE_MS = 500;
 const SHAPE_PREVIEW_EXPIRY_MS = 30_000;
 const PREPARATION_INACTIVITY_MS = 30_000;
 const FOG_POINT_SPACING_PX = 2;
@@ -548,10 +552,11 @@ export class SceneRenderer implements SceneRendererHandle {
   private readonly paintPreviewGraphics = new Graphics();
   private fogFrameId: number | null = null;
   private localFogOperation: SceneFogOperation | null = null;
+  private paintKeepaliveTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly remotePaintGraphics = new Graphics();
   private readonly remotePaintPreviews = new Map<
     string,
-    { lastAt: number; preview: DrawingPreviewEvent }
+    { lastAt: number; preview: DrawingPreviewEvent; stroke: PreviewStroke }
   >();
   private readonly remoteShapePreviews = new Map<
     string,
@@ -1692,6 +1697,7 @@ export class SceneRenderer implements SceneRendererHandle {
     this.cancelShapeGesture();
     this.cancelFogGesture();
     this.drawingPreviewRateLimiter.clear();
+    this.clearPaintKeepalive();
     this.remotePaintPreviews.clear();
     this.remotePaintGraphics.clear();
     this.remoteTransformStarts.clear();
@@ -2113,16 +2119,19 @@ export class SceneRenderer implements SceneRendererHandle {
       return;
     }
     const key = `${preview.sourceId}:${preview.operationId}`;
-    const previous = this.remotePaintPreviews.get(key)?.preview;
-    if (previous && preview.sequence <= previous.sequence) {
+    const previous = this.remotePaintPreviews.get(key);
+    if (previous && preview.sequence <= previous.preview.sequence) {
       return;
     }
     if (!preview.active) {
       this.remotePaintPreviews.delete(key);
     } else {
+      const stroke = previous?.stroke ?? { indices: [], points: [] };
+      applyPreviewStrokeTail(stroke, preview.start, preview.points);
       this.remotePaintPreviews.set(key, {
         lastAt: Date.now(),
         preview: structuredClone(preview),
+        stroke,
       });
       const sequence = preview.sequence;
       setTimeout(() => {
@@ -3641,8 +3650,8 @@ export class SceneRenderer implements SceneRendererHandle {
 
   private drawRemotePaintPreviews(): void {
     this.remotePaintGraphics.clear();
-    for (const { preview } of this.remotePaintPreviews.values()) {
-      const points = preview.points.map((point) =>
+    for (const { preview, stroke } of this.remotePaintPreviews.values()) {
+      const points = stroke.points.map((point) =>
         sceneToScreen(this.camera, this.viewport, point),
       );
       strokeDrawingPath(this.remotePaintGraphics, {
@@ -3738,6 +3747,9 @@ export class SceneRenderer implements SceneRendererHandle {
       return;
     }
     active.sequence = (active.sequence + 1) >>> 0;
+    const tail = isActive
+      ? previewStrokeTail(points)
+      : { points: [], start: 0 };
     const preview: RendererDrawingPreview = {
       active: isActive,
       closed,
@@ -3747,12 +3759,11 @@ export class SceneRenderer implements SceneRendererHandle {
           ? this.interaction.activeLayer
           : 'token',
       operationId: active.operationId,
-      points: isActive
-        ? compactPreviewPoints(points, MAX_DRAWING_PREVIEW_POINTS)
-        : [],
+      points: tail.points,
       ...(reliable ? { reliable: true } : {}),
       sceneId: this.scene.id,
       sequence: active.sequence,
+      start: tail.start,
       style: structuredClone(active.style),
     };
     if (reliable) {
@@ -3762,6 +3773,38 @@ export class SceneRenderer implements SceneRendererHandle {
       this.interaction.onDrawingPreview?.(preview);
     } else {
       this.drawingPreviewRateLimiter.push(preview);
+    }
+    if (isActive) {
+      this.schedulePaintKeepalive();
+    } else {
+      this.clearPaintKeepalive();
+    }
+  }
+
+  /** Re-sends a stroke held still, until it moves again or ends. */
+  private schedulePaintKeepalive(): void {
+    this.clearPaintKeepalive();
+    this.paintKeepaliveTimer = setTimeout(() => {
+      this.paintKeepaliveTimer = null;
+      const freeform = this.activeFreeform;
+      const polyline = this.activePolyline;
+      if (freeform) {
+        this.emitPaintSnapshot(freeform, 'freeform', freeform.points, true);
+      } else if (polyline) {
+        this.emitPaintSnapshot(
+          polyline,
+          'polyline',
+          [...polyline.points, polyline.hover],
+          true,
+        );
+      }
+    }, PAINT_PREVIEW_KEEPALIVE_MS);
+  }
+
+  private clearPaintKeepalive(): void {
+    if (this.paintKeepaliveTimer) {
+      clearTimeout(this.paintKeepaliveTimer);
+      this.paintKeepaliveTimer = null;
     }
   }
 

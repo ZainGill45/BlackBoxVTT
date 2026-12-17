@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { NETWORK_PROTOCOL_VERSION } from '../../../../shared/network';
+import {
+  MAX_DRAWING_PREVIEW_STROKE_POINTS,
+  NETWORK_PROTOCOL_VERSION,
+} from '../../../../shared/network';
 import { defaultJournalTitleStyle } from '../../../../shared/journal';
 import {
   createDefaultFog,
@@ -498,6 +501,7 @@ describe('drawing preview lifecycle messages', () => {
       reliable: true,
       sceneId: '11111111-1111-4111-8111-111111111111',
       sequence: 2,
+      start: 30,
       style: {
         edge: 'hard',
         fillColor: '#ffffff',
@@ -532,6 +536,12 @@ describe('drawing preview lifecycle messages', () => {
       parsePayload('client.scene_drawing_preview', {
         ...preview,
         points: [],
+      }),
+    ).toThrow();
+    expect(() =>
+      parsePayload('client.scene_drawing_preview', {
+        ...preview,
+        start: MAX_DRAWING_PREVIEW_STROKE_POINTS - 1,
       }),
     ).toThrow();
   });

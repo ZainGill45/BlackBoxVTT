@@ -1,4 +1,8 @@
 import {
+  MAX_DRAWING_PREVIEW_POINTS,
+  MAX_DRAWING_PREVIEW_STROKE_POINTS,
+} from '../../../shared/network';
+import {
   MAX_DRAWING_POINTS,
   type SceneDrawing,
   type SceneDrawingPoint,
@@ -143,17 +147,54 @@ export function createSceneDrawing(
   };
 }
 
-export function compactPreviewPoints(
-  points: SceneDrawingPoint[],
-  maximum: number,
-): SceneDrawingPoint[] {
-  if (points.length <= maximum) {
-    return points.map((point) => ({ ...point }));
+/** Live previews carry hundredths of a scene pixel, which keeps a full update
+ * inside one datagram whatever the pointer produced. */
+function previewCoordinate(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+/**
+ * The newest part of a live stroke, as one preview update carries it: the
+ * last points up to the stroke's current end. Consecutive updates overlap, so
+ * a watcher that misses one still receives its points in the next.
+ */
+export function previewStrokeTail(points: readonly SceneDrawingPoint[]): {
+  points: SceneDrawingPoint[];
+  start: number;
+} {
+  const end = Math.min(points.length, MAX_DRAWING_PREVIEW_STROKE_POINTS);
+  const start = Math.max(0, end - MAX_DRAWING_PREVIEW_POINTS);
+  return {
+    points: points.slice(start, end).map(({ x, y }) => ({
+      x: previewCoordinate(x),
+      y: previewCoordinate(y),
+    })),
+    start,
+  };
+}
+
+/** A watcher's copy of someone else's live stroke, rebuilt from its tails. */
+export interface PreviewStroke {
+  /** The stroke index of each point, ascending; gaps are updates never received. */
+  indices: number[];
+  points: SceneDrawingPoint[];
+}
+
+/**
+ * Applies one preview tail: points before `start` stand, and everything from
+ * `start` on is replaced, which also covers a Polyline vertex being removed.
+ */
+export function applyPreviewStrokeTail(
+  stroke: PreviewStroke,
+  start: number,
+  tail: readonly SceneDrawingPoint[],
+): void {
+  while ((stroke.indices.at(-1) ?? -1) >= start) {
+    stroke.indices.pop();
+    stroke.points.pop();
   }
-  return Array.from({ length: maximum }, (_, index) => {
-    const sourceIndex = Math.round(
-      (index * (points.length - 1)) / (maximum - 1),
-    );
-    return { ...points[sourceIndex] };
+  tail.forEach((point, offset) => {
+    stroke.indices.push(start + offset);
+    stroke.points.push({ ...point });
   });
 }

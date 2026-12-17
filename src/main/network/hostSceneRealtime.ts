@@ -235,6 +235,7 @@ export class HostSceneRealtime {
       sceneId: preview.sceneId,
       sequence: preview.sequence,
       sourceId: preview.sourceId,
+      start: preview.start,
       style: preview.style,
     });
     for (const client of this.clients) {
@@ -259,6 +260,7 @@ export class HostSceneRealtime {
               sceneId: preview.sceneId,
               sequence: preview.sequence,
               sourceId: preview.sourceId,
+              start: preview.start,
               style: preview.style,
             },
           );

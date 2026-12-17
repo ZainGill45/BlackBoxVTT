@@ -921,6 +921,8 @@ describe('drawings', () => {
       reliable: true,
       sceneId: presentedSceneId,
       sequence: 1,
+      // Where in the stroke these points belong must reach every watcher.
+      start: 40,
       style,
     });
     await vi.waitFor(() => {
@@ -930,6 +932,7 @@ describe('drawings', () => {
           operationId: drawingId,
           reliable: true,
           sourceId: aliceUserId,
+          start: 40,
         }),
       ]);
       expect(observerDrawingPreviews).toEqual(hostDrawingPreviews);
