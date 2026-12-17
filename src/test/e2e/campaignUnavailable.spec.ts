@@ -1,18 +1,14 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { expect, test } from '@playwright/test';
-import { extract as extractTar } from 'tar';
-import { addIntermediatePermissionSchema } from '../support/campaignArchive';
 import { AppFixture } from './support/app';
 
 const unavailableCampaignId = '77777777-7777-4777-8777-777777777777';
 const unavailableCampaignName = 'Unavailable campaign (77777777)';
-const supersededCampaignId = '88888888-8888-4888-8888-888888888888';
-const supersededCampaignName = 'Unavailable campaign (88888888)';
-const intermediateCampaignId = '99999999-9999-4999-8999-999999999999';
-const intermediateCampaignName = 'Unavailable campaign (99999999)';
+const developmentCampaignId = '88888888-8888-4888-8888-888888888888';
+const developmentCampaignName = 'Unavailable campaign (88888888)';
 
 async function campaignsDirectory(prefix: string, id: string) {
   const userDataPath = await mkdtemp(path.join(tmpdir(), prefix));
@@ -73,74 +69,30 @@ test.describe('unavailable campaign recovery', () => {
     await expect(window.getByText(unavailableCampaignName)).toBeHidden();
   });
 
-  test('rebuilds a campaign an earlier release wrote', async () => {
+  test('says why it cannot rebuild a campaign no release it knows wrote', async () => {
     const { campaignDirectory, userDataPath } = await campaignsDirectory(
-      'blackbox-e2e-salvage-',
-      supersededCampaignId,
+      'blackbox-e2e-development-',
+      developmentCampaignId,
     );
-    await extractTar({
-      cwd: campaignDirectory,
-      file: path.resolve(
-        'src/test/fixtures/archives/dnd5e-character-format-3.blackbox-campaign',
-      ),
-      gzip: true,
-      strict: true,
-    });
-    /* A campaign on disk carries no export manifest, so the release that
-       wrote it has to be recognized from the data itself. */
-    await rm(path.join(campaignDirectory, 'export.json'), { force: true });
-
-    const { window } = await apps.launchInto(userDataPath);
-    await window.getByRole('tab', { name: 'Create Campaign' }).click();
-    await expect(window.getByText(supersededCampaignName)).toBeVisible();
-
-    await window
-      .getByRole('button', { name: `Salvage ${supersededCampaignName}` })
-      .click();
-
-    await expect(window.getByRole('status')).toContainText(
-      'Salvaged Format Three Character from campaign format 3.',
-    );
-    await expect(
-      window.getByRole('button', { name: 'Open Format Three Character' }),
-    ).toBeVisible();
-    await expect(window.getByText(supersededCampaignName)).toBeHidden();
-  });
-
-  test('rebuilds the exact intermediate permission schema', async () => {
-    const { campaignDirectory, userDataPath } = await campaignsDirectory(
-      'blackbox-e2e-intermediate-salvage-',
-      intermediateCampaignId,
-    );
-    await extractTar({
-      cwd: campaignDirectory,
-      file: path.resolve(
-        'src/test/fixtures/archives/dnd5e-character-format-3.blackbox-campaign',
-      ),
-      gzip: true,
-      strict: true,
-    });
-    await rm(path.join(campaignDirectory, 'export.json'), { force: true });
+    /* A sound database in a shape no published release wrote, as a
+       development build's campaign would be. */
     const database = new DatabaseSync(
       path.join(campaignDirectory, 'campaign.sqlite'),
     );
-    addIntermediatePermissionSchema(database);
+    database.exec('CREATE TABLE experiment (id TEXT PRIMARY KEY) STRICT');
     database.close();
 
     const { window } = await apps.launchInto(userDataPath);
     await window.getByRole('tab', { name: 'Create Campaign' }).click();
-    await expect(window.getByText(intermediateCampaignName)).toBeVisible();
+    await expect(window.getByText(developmentCampaignName)).toBeVisible();
 
     await window
-      .getByRole('button', { name: `Salvage ${intermediateCampaignName}` })
+      .getByRole('button', { name: `Salvage ${developmentCampaignName}` })
       .click();
 
-    await expect(window.getByRole('status')).toContainText(
-      'Salvaged Format Three Character from campaign format 4.',
+    await expect(window.getByRole('alert')).toContainText(
+      'matches no earlier release that Salvage can convert',
     );
-    await expect(
-      window.getByRole('button', { name: 'Open Format Three Character' }),
-    ).toBeVisible();
-    await expect(window.getByText(intermediateCampaignName)).toBeHidden();
+    await expect(window.getByText(developmentCampaignName)).toBeVisible();
   });
 });

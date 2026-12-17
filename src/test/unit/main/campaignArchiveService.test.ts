@@ -1,5 +1,6 @@
 import {
   access,
+  cp,
   mkdir,
   mkdtemp,
   readFile,
@@ -9,23 +10,21 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { backup, DatabaseSync } from 'node:sqlite';
 import { create as createTar, extract as extractTar } from 'tar';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AssetRepository } from '../../../main/assetRepository';
+import {
+  schemaFingerprint,
+  type SupersededCampaignFormat,
+} from '../../../main/campaignArchiveDetect';
 import { CampaignArchiveService } from '../../../main/campaignArchiveService';
-import { convertCampaignArchiveFormat12 } from '../../../main/campaignArchiveFormat12';
-import { convertCampaignArchiveFormat13 } from '../../../main/campaignArchiveFormat13';
 import { CampaignRepository } from '../../../main/campaignRepository';
 import { JournalRepository } from '../../../main/journalRepository';
 import type { SceneRepository } from '../../../main/sceneRepository';
 import { CampaignDatabase } from '../../../main/storage/campaignDatabase';
-import { addIntermediatePermissionSchema } from '../../support/campaignArchive';
-import {
-  createDefaultDnd5eCharacterData,
-  createDefaultDnd5eCharacterSpellcasting,
-  type Dnd5eCharacterData,
-} from '../../../systems/dnd5e/characterData';
+import { createTokenSnapshotSchema } from '../../../main/storage/tokenSnapshotSchema';
+import { createDefaultDnd5eCharacterData } from '../../../systems/dnd5e/characterData';
 import {
   DND5E_CHARACTER_ENTRY_TYPE_ID,
   DND5E_SPELL_ENTRY_TYPE_ID,
@@ -40,35 +39,135 @@ const importedId = '22222222-2222-4222-8222-222222222222';
 const actorId = '33333333-3333-4333-8333-333333333333';
 const unreadableId = '55555555-5555-4555-8555-555555555555';
 const now = new Date('2026-08-06T22:00:00.000Z');
+const importedIdentityWarning =
+  'Server identity was not imported; a new TLS identity will be generated.';
 const salvagedIdentityWarning =
   'Server identity was not carried over; a new TLS identity will be ' +
   'generated, and players will be asked to trust this campaign again.';
+const supersededVersion = 19;
+const restoredSnapshotsWarning =
+  'Restored the token snapshot table that test format 19 lacked.';
 const temporaryDirectories: string[] = [];
 
+/** Rewrites a current campaign database into the test format's shape. */
+function writeSupersededShape(connection: DatabaseSync): void {
+  connection.exec('DROP TABLE scene_token_snapshots');
+}
+
 /**
- * Lays a frozen archive down as a campaign directory this release cannot open.
- *
- * The export manifest is dropped on the way in, because that is the whole
- * difference salvage exists to cover: a campaign on disk carries no envelope,
- * so nothing declares the format its data was written in.
+ * Stands in for a release this one superseded, since no published release
+ * has been superseded yet. Its campaigns are today's schema without the token
+ * snapshot table, which today's open refuses, and it is recognized by that
+ * schema's exact fingerprint, as a real release's frozen shape would be.
+ */
+async function supersededTestFormat(
+  campaignDirectory: string,
+  scratchDirectory: string,
+): Promise<SupersededCampaignFormat> {
+  const source = new DatabaseSync(
+    path.join(campaignDirectory, 'campaign.sqlite'),
+    { readOnly: true },
+  );
+  const copyPath = path.join(scratchDirectory, 'superseded-shape.sqlite');
+  try {
+    await backup(source, copyPath);
+  } finally {
+    source.close();
+  }
+  const copy = new DatabaseSync(copyPath);
+  let fingerprint: string;
+  try {
+    writeSupersededShape(copy);
+    fingerprint = schemaFingerprint(copy);
+  } finally {
+    copy.close();
+  }
+  return {
+    convert: (connection) => {
+      createTokenSnapshotSchema(connection);
+      return [restoredSnapshotsWarning];
+    },
+    recognize: (connection) => schemaFingerprint(connection) === fingerprint,
+    version: supersededVersion,
+  };
+}
+
+/**
+ * Lays down a campaign directory that the test format wrote and this release
+ * cannot open. Like any campaign on disk, it carries no export manifest, so
+ * nothing in it declares the format its data was written in.
  */
 async function layUnreadableCampaign(
+  campaignDirectory: string,
   rootDirectory: string,
-  fixtureName: string,
+  name = 'Lost Meridian',
 ): Promise<string> {
   const directory = path.join(rootDirectory, unreadableId);
-  await mkdir(directory, { recursive: true });
-  await extractTar({
-    cwd: directory,
-    file: path.resolve(`src/test/fixtures/archives/${fixtureName}`),
-    gzip: true,
-    strict: true,
-  });
-  await rm(path.join(directory, 'export.json'), { force: true });
+  await cp(campaignDirectory, directory, { recursive: true });
+  const connection = new DatabaseSync(path.join(directory, 'campaign.sqlite'));
+  try {
+    connection
+      .prepare('UPDATE campaign_metadata SET name = ? WHERE singleton = 1')
+      .run(name);
+    writeSupersededShape(connection);
+  } finally {
+    connection.close();
+  }
   return directory;
 }
 
-async function fixture() {
+/** Unpacks an exported archive, lets the test change it, and packs it again. */
+async function repackArchive(
+  archivePath: string,
+  temporaryDirectory: string,
+  label: string,
+  change: (directory: string) => Promise<void> | void,
+): Promise<string> {
+  const directory = path.join(temporaryDirectory, label);
+  await mkdir(directory);
+  await extractTar({
+    cwd: directory,
+    file: archivePath,
+    gzip: true,
+    strict: true,
+  });
+  await change(directory);
+  const repackedPath = path.join(
+    temporaryDirectory,
+    `${label}.blackbox-campaign`,
+  );
+  await createTar(
+    {
+      cwd: directory,
+      file: repackedPath,
+      gzip: true,
+      portable: true,
+      strict: true,
+    },
+    ['export.json', 'campaign.sqlite', 'content/assets'],
+  );
+  return repackedPath;
+}
+
+async function declareFormat(
+  directory: string,
+  formatVersion: number,
+): Promise<void> {
+  const manifestPath = path.join(directory, 'export.json');
+  const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as {
+    formatVersion: number;
+  };
+  manifest.formatVersion = formatVersion;
+  await writeFile(
+    manifestPath,
+    `${JSON.stringify(manifest, null, 2)}\n`,
+    'utf8',
+  );
+}
+
+async function fixture(
+  { supersededFormat = false }: { supersededFormat?: boolean } = {},
+) {
   const temporaryDirectory = await mkdtemp(
     path.join(tmpdir(), 'blackbox-campaign-archive-test-'),
   );
@@ -197,6 +296,11 @@ async function fixture() {
     ),
     chooseImportPath: vi.fn(async (): Promise<string | null> => archivePath),
   };
+  /* Without the test format the service runs with the real list, which no
+     published release has added to yet. */
+  const supersededFormats = supersededFormat
+    ? [await supersededTestFormat(campaignDirectory, temporaryDirectory)]
+    : undefined;
   const service = new CampaignArchiveService({
     campaigns,
     createId: () => importedId,
@@ -204,6 +308,7 @@ async function fixture() {
     now: () => now,
     rootDirectory,
     sourceRelease: '1.0.0-dev',
+    supersededFormats,
     warn: vi.fn(),
   });
   return {
@@ -377,931 +482,122 @@ describe('CampaignArchiveService', () => {
     ]);
   });
 
-  it('rejects unsupported archive format versions', async () => {
+  /* Format 20 is the first supported format: the numbers before it were
+     written only by development builds, and are refused like any newer one. */
+  it.each([1, 19, 21])(
+    'rejects archive format %i, which this release does not support',
+    async (formatVersion) => {
+      const {
+        archivePath,
+        campaigns,
+        dialogs,
+        service,
+        temporaryDirectory,
+      } = await fixture();
+      await service.exportCampaign({ id: sourceId });
+      const unsupportedPath = await repackArchive(
+        archivePath,
+        temporaryDirectory,
+        'unsupported',
+        (directory) => declareFormat(directory, formatVersion),
+      );
+      dialogs.chooseImportPath.mockResolvedValueOnce(unsupportedPath);
+
+      await expect(service.importCampaign()).resolves.toEqual({
+        error: {
+          code: 'unsupported_archive',
+          message: 'This campaign archive format is not supported.',
+        },
+        ok: false,
+      });
+      const listed = await campaigns.list();
+      expect(listed.ok ? listed.value.map(({ id }) => id) : []).toEqual([
+        sourceId,
+      ]);
+    },
+  );
+
+  it('converts an archive from a superseded format and reports what changed', async () => {
     const {
       archivePath,
       dialogs,
+      rootDirectory,
       service,
       temporaryDirectory,
-    } = await fixture();
+    } = await fixture({ supersededFormat: true });
     await service.exportCampaign({ id: sourceId });
-    const unsupportedDirectory = path.join(temporaryDirectory, 'unsupported');
-    await mkdir(unsupportedDirectory);
-    await extractTar({
-      cwd: unsupportedDirectory,
-      file: archivePath,
-      gzip: true,
-      strict: true,
-    });
-    const manifestPath = path.join(unsupportedDirectory, 'export.json');
-    const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as {
-      formatVersion: number;
-    };
-    manifest.formatVersion = 21;
-    await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
-    const unsupportedPath = path.join(
+    const supersededPath = await repackArchive(
+      archivePath,
       temporaryDirectory,
-      'unsupported.blackbox-campaign',
+      'superseded',
+      async (directory) => {
+        await declareFormat(directory, supersededVersion);
+        const connection = new DatabaseSync(
+          path.join(directory, 'campaign.sqlite'),
+        );
+        try {
+          writeSupersededShape(connection);
+        } finally {
+          connection.close();
+        }
+      },
     );
-    await createTar({
-      cwd: unsupportedDirectory,
-      file: unsupportedPath,
-      gzip: true,
-      portable: true,
-      strict: true,
-    }, ['export.json', 'campaign.sqlite', 'content/assets']);
-    dialogs.chooseImportPath.mockResolvedValueOnce(unsupportedPath);
+    dialogs.chooseImportPath.mockResolvedValueOnce(supersededPath);
+
+    await expect(service.importCampaign()).resolves.toEqual({
+      ok: true,
+      value: {
+        campaign: {
+          createdAt: '2026-08-01T12:00:00.000Z',
+          id: importedId,
+          name: 'Iron Meridian (Imported)',
+          system: {
+            id: 'dnd5e',
+            settings: { defaultRulesVersion: '5.5e' },
+          },
+          updatedAt: now.toISOString(),
+        },
+        report: {
+          sourceRelease: '1.0.0-dev',
+          warnings: [restoredSnapshotsWarning, importedIdentityWarning],
+        },
+      },
+    });
+    /* Opening validates the whole schema, so this proves the campaign was
+       installed in today's shape rather than the one the archive held. */
+    CampaignDatabase.open(path.join(rootDirectory, importedId)).close();
+  });
+
+  it('refuses an archive whose data is not the format it declares', async () => {
+    const {
+      archivePath,
+      campaigns,
+      dialogs,
+      service,
+      temporaryDirectory,
+    } = await fixture({ supersededFormat: true });
+    await service.exportCampaign({ id: sourceId });
+    const mislabeledPath = await repackArchive(
+      archivePath,
+      temporaryDirectory,
+      'mislabeled',
+      (directory) => declareFormat(directory, supersededVersion),
+    );
+    dialogs.chooseImportPath.mockResolvedValueOnce(mislabeledPath);
 
     await expect(service.importCampaign()).resolves.toEqual({
       error: {
-        code: 'unsupported_archive',
-        message: 'This campaign archive format is not supported.',
+        code: 'invalid_archive',
+        message:
+          'This campaign archive’s data does not match the format it declares.',
       },
       ok: false,
     });
-  });
-
-  it('directly converts the frozen format-1 Character fixture into current data', async () => {
-    const {
-      campaigns,
-      dialogs,
-      rootDirectory,
-      service,
-    } = await fixture();
-    dialogs.chooseImportPath.mockResolvedValueOnce(path.resolve(
-      'src/test/fixtures/archives/dnd5e-character-format-1.blackbox-campaign',
-    ));
-
-    await expect(service.importCampaign()).resolves.toEqual({
-      ok: true,
-      value: {
-        campaign: {
-          createdAt: '2026-08-06T22:00:00.000Z',
-          id: importedId,
-          name: 'Format One Character',
-          system: {
-            id: 'dnd5e',
-            settings: { defaultRulesVersion: '5.5e' },
-          },
-          updatedAt: now.toISOString(),
-        },
-        report: {
-          sourceRelease: '1.0.0-format-1-fixture',
-          warnings: [
-            'Added empty Resources collections to 1 D&D character imported from archive format 1.',
-            'Added empty Features collections to 1 D&D character imported from archive format 1.',
-            'Added an empty Inventory to 1 D&D character imported from archive format 1.',
-            'Added an empty Actions collection to 1 D&D character imported from archive format 1.',
-            'Added zero Skill bonus and passive-score adjustments to 1 D&D character imported from archive format 1.',
-            'Removed Death Save counters from 1 D&D character imported from archive format 1.',
-            'Added an empty Custom Skills collection to 1 D&D character imported from archive format 1.',
-            'Added default Spellcasting values to 1 D&D character imported from archive format 1.',
-            'Added a 1-by-1 default token using built-in artwork to 1 D&D character imported from archive format 1.',
-            'Server identity was not imported; a new TLS identity will be generated.',
-          ],
-        },
-      },
-    });
-
-    const importedDatabase = CampaignDatabase.open(
-      path.join(rootDirectory, importedId),
-    );
-    const row = importedDatabase.connection.prepare(
-      `SELECT data_json FROM journal_entries
-       WHERE type_id = 'dnd5e.character' AND name = 'Archive Hero'`,
-    ).get() as { data_json: string } | undefined;
-    expect(row).toBeDefined();
-    expect(JSON.parse(row!.data_json)).toMatchObject({
-      abilities: { strength: { score: 14 } },
-      identity: { className: 'Fighter', level: 5 },
-      importantStats: { armorClass: '17' },
-      features: [],
-      inventory: {
-        currency: { copper: 0, gold: 0, platinum: 0, silver: 0 },
-        entries: [],
-        variantEncumbrance: false,
-      },
-      resources: [],
-    });
-    importedDatabase.close();
-
     const listed = await campaigns.list();
-    expect(listed.ok ? listed.value.map(({ name }) => name) : []).toContain(
-      'Format One Character',
-    );
+    expect(listed.ok ? listed.value.map(({ id }) => id) : []).toEqual([
+      sourceId,
+    ]);
   });
-
-  it('imports the frozen format-3 fixture, which predates the entry permission counter', async () => {
-    const { dialogs, rootDirectory, service } = await fixture();
-    dialogs.chooseImportPath.mockResolvedValueOnce(path.resolve(
-      'src/test/fixtures/archives/dnd5e-character-format-3.blackbox-campaign',
-    ));
-
-    await expect(service.importCampaign()).resolves.toEqual({
-      ok: true,
-      value: {
-        campaign: {
-          createdAt: '2026-08-06T22:00:00.000Z',
-          id: importedId,
-          name: 'Format Three Character',
-          system: {
-            id: 'dnd5e',
-            settings: { defaultRulesVersion: '5.5e' },
-          },
-          updatedAt: now.toISOString(),
-        },
-        report: {
-          sourceRelease: '1.0.0-format-3-fixture',
-          warnings: [
-            'Added an empty Inventory to 1 D&D character imported from archive format 3.',
-            'Added an empty Actions collection to 1 D&D character imported from archive format 3.',
-            'Added zero Skill bonus and passive-score adjustments to 1 D&D character imported from archive format 3.',
-            'Removed Death Save counters from 1 D&D character imported from archive format 3.',
-            'Added an empty Custom Skills collection to 1 D&D character imported from archive format 3.',
-            'Added default Spellcasting values to 1 D&D character imported from archive format 3.',
-            'Added a 1-by-1 default token using built-in artwork to 1 D&D character imported from archive format 3.',
-            'Server identity was not imported; a new TLS identity will be generated.',
-          ],
-        },
-      },
-    });
-
-    const importedDatabase = CampaignDatabase.open(
-      path.join(rootDirectory, importedId),
-    );
-    const row = importedDatabase.connection.prepare(
-      `SELECT name, permission_revision, default_access FROM journal_entries
-       WHERE type_id = 'dnd5e.character' AND name = 'Archive Hero'`,
-    ).get() as
-      | { default_access: string; name: string; permission_revision: number }
-      | undefined;
-    // The entry keeps the access it was exported with and starts its counter.
-    expect(row).toEqual({
-      default_access: 'none',
-      name: 'Archive Hero',
-      permission_revision: 0,
-    });
-    const characterData = importedDatabase.connection.prepare(
-      `SELECT data_json FROM journal_entries
-       WHERE type_id = 'dnd5e.character' AND name = 'Archive Hero'`,
-    ).get() as { data_json: string };
-    expect(JSON.parse(characterData.data_json).inventory).toEqual(
-      createDefaultDnd5eCharacterData().inventory,
-    );
-    for (const [table, column] of [
-      ['journal_entries', 'permission_revision'],
-      ['assets', 'default_access'],
-      ['assets', 'permission_revision'],
-      ['scenes', 'default_access'],
-      ['scenes', 'permission_revision'],
-    ] as const) {
-      const detail = importedDatabase.connection
-        .prepare(`PRAGMA table_info('${table}')`)
-        .all() as Array<{ dflt_value: unknown; name: string }>;
-      expect(detail.find(({ name }) => name === column)?.dflt_value).toBeNull();
-    }
-    /* The converter adds canonical constraints, not merely columns with the
-       right names. Invalid access and revisions must be rejected just as they
-       are in a freshly created campaign. */
-    expect(() => importedDatabase.connection.prepare(
-      `UPDATE journal_entries SET permission_revision = -1
-       WHERE name = 'Archive Hero'`,
-    ).run()).toThrow();
-    expect(() => importedDatabase.connection.prepare(
-      `INSERT INTO assets (
-         id, position, record_json, default_access, permission_revision
-       ) VALUES (?, 0, '{}', 'share', 0)`,
-    ).run('77777777-7777-4777-8777-777777777777')).toThrow();
-    expect(() => importedDatabase.connection.prepare(
-      `INSERT INTO scenes (
-         id, position, record_json, default_access, permission_revision
-       ) VALUES (?, 0, '{}', 'none', -1)`,
-    ).run('88888888-8888-4888-8888-888888888888')).toThrow();
-    importedDatabase.close();
-  });
-
-  it('directly converts the frozen format-2 Character fixture and preserves Resources', async () => {
-    const {
-      dialogs,
-      rootDirectory,
-      service,
-    } = await fixture();
-    dialogs.chooseImportPath.mockResolvedValueOnce(path.resolve(
-      'src/test/fixtures/archives/dnd5e-character-format-2.blackbox-campaign',
-    ));
-
-    await expect(service.importCampaign()).resolves.toEqual({
-      ok: true,
-      value: {
-        campaign: {
-          createdAt: '2026-08-06T22:00:00.000Z',
-          id: importedId,
-          name: 'Format Two Character',
-          system: {
-            id: 'dnd5e',
-            settings: { defaultRulesVersion: '5.5e' },
-          },
-          updatedAt: now.toISOString(),
-        },
-        report: {
-          sourceRelease: '1.0.0-format-2-fixture',
-          warnings: [
-            'Added empty Features collections to 1 D&D character imported from archive format 2.',
-            'Added an empty Inventory to 1 D&D character imported from archive format 2.',
-            'Added an empty Actions collection to 1 D&D character imported from archive format 2.',
-            'Added zero Skill bonus and passive-score adjustments to 1 D&D character imported from archive format 2.',
-            'Removed Death Save counters from 1 D&D character imported from archive format 2.',
-            'Added an empty Custom Skills collection to 1 D&D character imported from archive format 2.',
-            'Added default Spellcasting values to 1 D&D character imported from archive format 2.',
-            'Added a 1-by-1 default token using built-in artwork to 1 D&D character imported from archive format 2.',
-            'Server identity was not imported; a new TLS identity will be generated.',
-          ],
-        },
-      },
-    });
-
-    const importedDatabase = CampaignDatabase.open(
-      path.join(rootDirectory, importedId),
-    );
-    const row = importedDatabase.connection.prepare(
-      `SELECT data_json FROM journal_entries
-       WHERE type_id = 'dnd5e.character' AND name = 'Archive Hero'`,
-    ).get() as { data_json: string } | undefined;
-    expect(JSON.parse(row!.data_json)).toMatchObject({
-      features: [],
-      inventory: createDefaultDnd5eCharacterData().inventory,
-      resources: [{
-        current: 2,
-        id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-        maximum: 3,
-        name: 'Archive Resource',
-      }],
-    });
-    importedDatabase.close();
-  });
-
-  it('directly converts the untouched format-4 Character fixture into format 14', async () => {
-    const { dialogs, rootDirectory, service } = await fixture();
-    dialogs.chooseImportPath.mockResolvedValueOnce(path.resolve(
-      'src/test/fixtures/archives/dnd5e-character-format-4.blackbox-campaign',
-    ));
-
-    const result = await service.importCampaign();
-
-    expect(result).toMatchObject({
-      ok: true,
-      value: {
-        campaign: { name: 'Format Three Character' },
-        report: {
-          sourceRelease: '1.0.0-format-4-fixture',
-          warnings: [
-            'Added an empty Inventory to 1 D&D character imported from archive format 4.',
-            'Added an empty Actions collection to 1 D&D character imported from archive format 4.',
-            'Added zero Skill bonus and passive-score adjustments to 1 D&D character imported from archive format 4.',
-            'Removed Death Save counters from 1 D&D character imported from archive format 4.',
-            'Added an empty Custom Skills collection to 1 D&D character imported from archive format 4.',
-            'Added default Spellcasting values to 1 D&D character imported from archive format 4.',
-            'Added a 1-by-1 default token using built-in artwork to 1 D&D character imported from archive format 4.',
-            'Server identity was not imported; a new TLS identity will be generated.',
-          ],
-        },
-      },
-    });
-    const importedDatabase = CampaignDatabase.open(
-      path.join(rootDirectory, importedId),
-    );
-    try {
-      const row = importedDatabase.connection.prepare(
-        `SELECT data_json FROM journal_entries
-         WHERE type_id = 'dnd5e.character' AND name = 'Archive Hero'`,
-      ).get() as { data_json: string };
-      expect(JSON.parse(row.data_json).inventory).toEqual(
-        createDefaultDnd5eCharacterData().inventory,
-      );
-    } finally {
-      importedDatabase.close();
-    }
-  });
-
-  it('directly converts the untouched format-5 Character fixture into format 14', async () => {
-    const { dialogs, rootDirectory, service } = await fixture();
-    dialogs.chooseImportPath.mockResolvedValueOnce(path.resolve(
-      'src/test/fixtures/archives/dnd5e-character-format-5.blackbox-campaign',
-    ));
-
-    const result = await service.importCampaign();
-
-    expect(result).toMatchObject({
-      ok: true,
-      value: {
-        report: {
-          sourceRelease: '1.0.0-format-5-fixture',
-          warnings: [
-            'Set quantity to 1 for 2 Inventory items across 1 D&D character imported from archive format 5.',
-            'Added an empty Actions collection to 1 D&D character imported from archive format 5.',
-            'Added zero Skill bonus and passive-score adjustments to 1 D&D character imported from archive format 5.',
-            'Removed Death Save counters from 1 D&D character imported from archive format 5.',
-            'Added an empty Custom Skills collection to 1 D&D character imported from archive format 5.',
-            'Added default Spellcasting values to 1 D&D character imported from archive format 5.',
-            'Added a 1-by-1 default token using built-in artwork to 1 D&D character imported from archive format 5.',
-            'Server identity was not imported; a new TLS identity will be generated.',
-          ],
-        },
-      },
-    });
-    const importedDatabase = CampaignDatabase.open(
-      path.join(rootDirectory, importedId),
-    );
-    try {
-      const row = importedDatabase.connection.prepare(
-        `SELECT data_json FROM journal_entries
-         WHERE type_id = 'dnd5e.character' AND name = 'Archive Hero'`,
-      ).get() as { data_json: string };
-      expect(JSON.parse(row.data_json).inventory).toMatchObject({
-        currency: { copper: 25, gold: 12, platinum: 1, silver: 25 },
-        entries: [
-          { kind: 'item', quantity: 1, weight: 2 },
-          {
-            contents: [{ kind: 'item', quantity: 1, weight: 1 }],
-            kind: 'container',
-            weight: 3,
-          },
-        ],
-      });
-    } finally {
-      importedDatabase.close();
-    }
-  });
-
-  it('directly converts the untouched format-6 Character fixture into format 14', async () => {
-    const { dialogs, rootDirectory, service } = await fixture();
-    dialogs.chooseImportPath.mockResolvedValueOnce(path.resolve(
-      'src/test/fixtures/archives/dnd5e-character-format-6.blackbox-campaign',
-    ));
-
-    await expect(service.importCampaign()).resolves.toMatchObject({
-      ok: true,
-      value: {
-        report: {
-          sourceRelease: '1.0.0-format-6-fixture',
-          warnings: [
-            'Added an empty Actions collection to 1 D&D character imported from archive format 6.',
-            'Added zero Skill bonus and passive-score adjustments to 1 D&D character imported from archive format 6.',
-            'Removed Death Save counters from 1 D&D character imported from archive format 6.',
-            'Added an empty Custom Skills collection to 1 D&D character imported from archive format 6.',
-            'Added default Spellcasting values to 1 D&D character imported from archive format 6.',
-            'Added a 1-by-1 default token using built-in artwork to 1 D&D character imported from archive format 6.',
-            'Server identity was not imported; a new TLS identity will be generated.',
-          ],
-        },
-      },
-    });
-    const importedDatabase = CampaignDatabase.open(
-      path.join(rootDirectory, importedId),
-    );
-    try {
-      const row = importedDatabase.connection.prepare(
-        `SELECT data_json FROM journal_entries
-         WHERE type_id = 'dnd5e.character' AND name = 'Archive Hero'`,
-      ).get() as { data_json: string };
-      expect(JSON.parse(row.data_json).actions).toEqual([]);
-    } finally {
-      importedDatabase.close();
-    }
-  });
-
-  it('directly converts the untouched format-7 Character fixture into format 14', async () => {
-    const { dialogs, rootDirectory, service } = await fixture();
-    dialogs.chooseImportPath.mockResolvedValueOnce(path.resolve(
-      'src/test/fixtures/archives/dnd5e-character-format-7.blackbox-campaign',
-    ));
-
-    await expect(service.importCampaign()).resolves.toMatchObject({
-      ok: true,
-      value: {
-        report: {
-          sourceRelease: '1.0.0-dev',
-          warnings: [
-            'Added zero Skill bonus and passive-score adjustments to 1 D&D character imported from archive format 7.',
-            'Removed Death Save counters from 1 D&D character imported from archive format 7.',
-            'Added an empty Custom Skills collection to 1 D&D character imported from archive format 7.',
-            'Added default Spellcasting values to 1 D&D character imported from archive format 7.',
-            'Added a 1-by-1 default token using built-in artwork to 1 D&D character imported from archive format 7.',
-            'Server identity was not imported; a new TLS identity will be generated.',
-          ],
-        },
-      },
-    });
-    const importedDatabase = CampaignDatabase.open(
-      path.join(rootDirectory, importedId),
-    );
-    try {
-      const row = importedDatabase.connection.prepare(
-        `SELECT data_json FROM journal_entries
-         WHERE type_id = 'dnd5e.character' AND name = 'New Character'`,
-      ).get() as { data_json: string };
-      expect(JSON.parse(row.data_json).skills).toEqual(
-        createDefaultDnd5eCharacterData().skills,
-      );
-    } finally {
-      importedDatabase.close();
-    }
-  });
-
-  it('directly removes Death Save counters from the untouched format-8 fixture', async () => {
-    const { dialogs, rootDirectory, service } = await fixture();
-    dialogs.chooseImportPath.mockResolvedValueOnce(path.resolve(
-      'src/test/fixtures/archives/dnd5e-character-format-8.blackbox-campaign',
-    ));
-
-    await expect(service.importCampaign()).resolves.toMatchObject({
-      ok: true,
-      value: {
-        report: {
-          sourceRelease: '1.0.0-format-8-fixture',
-          warnings: [
-            'Removed Death Save counters from 1 D&D character imported from archive format 8.',
-            'Added an empty Custom Skills collection to 1 D&D character imported from archive format 8.',
-            'Added default Spellcasting values to 1 D&D character imported from archive format 8.',
-            'Added a 1-by-1 default token using built-in artwork to 1 D&D character imported from archive format 8.',
-            'Server identity was not imported; a new TLS identity will be generated.',
-          ],
-        },
-      },
-    });
-    const importedDatabase = CampaignDatabase.open(
-      path.join(rootDirectory, importedId),
-    );
-    try {
-      const row = importedDatabase.connection.prepare(
-        `SELECT data_json FROM journal_entries
-         WHERE type_id = 'dnd5e.character' AND name = 'New Character'`,
-      ).get() as { data_json: string };
-      expect(JSON.parse(row.data_json).health).toEqual(
-        createDefaultDnd5eCharacterData().health,
-      );
-    } finally {
-      importedDatabase.close();
-    }
-  });
-
-  it('directly adds Custom Skills to the untouched format-9 fixture', async () => {
-    const { dialogs, rootDirectory, service } = await fixture();
-    dialogs.chooseImportPath.mockResolvedValueOnce(path.resolve(
-      'src/test/fixtures/archives/dnd5e-character-format-9.blackbox-campaign',
-    ));
-
-    await expect(service.importCampaign()).resolves.toMatchObject({
-      ok: true,
-      value: {
-        report: {
-          sourceRelease: '1.0.0-format-9-fixture',
-          warnings: [
-            'Added an empty Custom Skills collection to 1 D&D character imported from archive format 9.',
-            'Added default Spellcasting values to 1 D&D character imported from archive format 9.',
-            'Added a 1-by-1 default token using built-in artwork to 1 D&D character imported from archive format 9.',
-            'Server identity was not imported; a new TLS identity will be generated.',
-          ],
-        },
-      },
-    });
-    const importedDatabase = CampaignDatabase.open(
-      path.join(rootDirectory, importedId),
-    );
-    try {
-      const row = importedDatabase.connection.prepare(
-        `SELECT data_json FROM journal_entries
-         WHERE type_id = 'dnd5e.character' AND name = 'New Character'`,
-      ).get() as { data_json: string };
-      expect(JSON.parse(row.data_json).customSkills).toEqual([]);
-    } finally {
-      importedDatabase.close();
-    }
-  });
-
-  it('directly adds Spellcasting values to the untouched format-10 fixture', async () => {
-    const { dialogs, rootDirectory, service } = await fixture();
-    dialogs.chooseImportPath.mockResolvedValueOnce(path.resolve(
-      'src/test/fixtures/archives/dnd5e-character-format-10.blackbox-campaign',
-    ));
-
-    await expect(service.importCampaign()).resolves.toMatchObject({
-      ok: true,
-      value: {
-        report: {
-          sourceRelease: '1.0.0-format-10-fixture',
-          warnings: [
-            'Added default Spellcasting values to 1 D&D character imported from archive format 10.',
-            'Added a 1-by-1 default token using built-in artwork to 1 D&D character imported from archive format 10.',
-            'Server identity was not imported; a new TLS identity will be generated.',
-          ],
-        },
-      },
-    });
-    const importedDatabase = CampaignDatabase.open(
-      path.join(rootDirectory, importedId),
-    );
-    try {
-      const row = importedDatabase.connection.prepare(
-        `SELECT data_json FROM journal_entries
-         WHERE type_id = 'dnd5e.character' AND name = 'New Character'`,
-      ).get() as { data_json: string };
-      const imported = JSON.parse(row.data_json) as Dnd5eCharacterData;
-      expect(imported.identity).toMatchObject({ className: 'Wizard' });
-      expect(imported.spellcasting)
-        .toEqual(createDefaultDnd5eCharacterSpellcasting('Wizard'));
-    } finally {
-      importedDatabase.close();
-    }
-  });
-
-  it('directly replaces the untouched format-11 manual prepared count', async () => {
-    const { dialogs, rootDirectory, service } = await fixture();
-    dialogs.chooseImportPath.mockResolvedValueOnce(path.resolve(
-      'src/test/fixtures/archives/dnd5e-character-format-11.blackbox-campaign',
-    ));
-
-    await expect(service.importCampaign()).resolves.toMatchObject({
-      ok: true,
-      value: {
-        report: {
-          sourceRelease: '1.0.0-format-11-fixture',
-          warnings: [
-            'Replaced manual Prepared Spells counts with empty spell lists for 1 D&D character imported from archive format 11; a count cannot identify specific Spell entries.',
-            'Added a 1-by-1 default token using built-in artwork to 1 D&D character imported from archive format 11.',
-            'Server identity was not imported; a new TLS identity will be generated.',
-          ],
-        },
-      },
-    });
-    const importedDatabase = CampaignDatabase.open(
-      path.join(rootDirectory, importedId),
-    );
-    try {
-      const row = importedDatabase.connection.prepare(
-        `SELECT name, default_access, data_json FROM journal_entries
-         WHERE type_id = 'dnd5e.character'`,
-      ).get() as { data_json: string; default_access: string; name: string };
-      expect(row).toMatchObject({
-        default_access: 'none',
-        name: 'New Character',
-      });
-      expect((JSON.parse(row.data_json) as Dnd5eCharacterData).spellcasting)
-        .toMatchObject({ spells: [] });
-    } finally {
-      importedDatabase.close();
-    }
-  });
-
-  it('directly converts the untouched format-12 spell-era fixture', async () => {
-    const { dialogs, rootDirectory, service } = await fixture();
-    dialogs.chooseImportPath.mockResolvedValueOnce(path.resolve(
-      'src/test/fixtures/archives/dnd5e-character-format-12.blackbox-campaign',
-    ));
-
-    await expect(service.importCampaign()).resolves.toMatchObject({
-      ok: true,
-      value: {
-        report: {
-          sourceRelease: '1.0.0-format-12-fixture',
-          warnings: [
-            'Replaced manual Prepared Spells counts with empty spell lists for 1 D&D character imported from archive format 12; a count cannot identify specific Spell entries.',
-            'Added a 1-by-1 default token using built-in artwork to 1 D&D character imported from archive format 12.',
-            'Server identity was not imported; a new TLS identity will be generated.',
-          ],
-        },
-      },
-    });
-    const importedDatabase = CampaignDatabase.open(
-      path.join(rootDirectory, importedId),
-    );
-    try {
-      const character = importedDatabase.connection.prepare(
-        `SELECT data_json FROM journal_entries
-         WHERE type_id = 'dnd5e.character'`,
-      ).get() as { data_json: string };
-      expect((JSON.parse(character.data_json) as Dnd5eCharacterData)
-        .spellcasting.spells).toEqual([]);
-      expect(importedDatabase.connection.prepare(
-        `SELECT name FROM journal_entries WHERE type_id = 'dnd5e.spell'`,
-      ).get()).toEqual({ name: 'Shield' });
-    } finally {
-      importedDatabase.close();
-    }
-  });
-
-  it('directly removes authored Effect steps from the untouched format-13 fixture', async () => {
-    const { dialogs, rootDirectory, service } = await fixture();
-    dialogs.chooseImportPath.mockResolvedValueOnce(path.resolve(
-      'src/test/fixtures/archives/dnd5e-effect-steps-format-13.blackbox-campaign',
-    ));
-
-    await expect(service.importCampaign()).resolves.toMatchObject({
-      ok: true,
-      value: {
-        report: {
-          sourceRelease: '1.0.0-format-13-fixture',
-          warnings: [
-            'Removed 1 authored Effect step from D&D Character Actions imported from archive format 13.',
-            'Removed 1 authored Effect step from D&D Spell Roll Actions imported from archive format 13.',
-            'Added a 1-by-1 default token using built-in artwork to 1 D&D character imported from archive format 13.',
-            'Server identity was not imported; a new TLS identity will be generated.',
-          ],
-        },
-      },
-    });
-    const importedDatabase = CampaignDatabase.open(
-      path.join(rootDirectory, importedId),
-    );
-    try {
-      const character = importedDatabase.connection.prepare(
-        `SELECT data_json FROM journal_entries
-         WHERE type_id = 'dnd5e.character'`,
-      ).get() as { data_json: string };
-      const spell = importedDatabase.connection.prepare(
-        `SELECT data_json FROM journal_entries
-         WHERE type_id = 'dnd5e.spell'`,
-      ).get() as { data_json: string };
-      expect((JSON.parse(character.data_json) as Dnd5eCharacterData)
-        .actions[0]?.steps).toEqual([]);
-      expect(JSON.parse(spell.data_json).rollSteps).toEqual([]);
-    } finally {
-      importedDatabase.close();
-    }
-  });
-
-  it('directly marks Flat Values fixed in the untouched format-14 fixture', async () => {
-    const { dialogs, rootDirectory, service } = await fixture();
-    dialogs.chooseImportPath.mockResolvedValueOnce(path.resolve(
-      'src/test/fixtures/archives/dnd5e-spell-flat-format-14.blackbox-campaign',
-    ));
-
-    await expect(service.importCampaign()).resolves.toMatchObject({
-      ok: true,
-      value: {
-        report: {
-          sourceRelease: '1.0.0-dev',
-          warnings: [
-            'Marked 1 D&D Spell Flat Value term as fixed when importing archive format 14.',
-            'Added a 1-by-1 default token using built-in artwork to 1 D&D character imported from archive format 14.',
-            'Server identity was not imported; a new TLS identity will be generated.',
-          ],
-        },
-      },
-    });
-    const importedDatabase = CampaignDatabase.open(
-      path.join(rootDirectory, importedId),
-    );
-    try {
-      const spell = importedDatabase.connection.prepare(
-        `SELECT data_json FROM journal_entries
-         WHERE type_id = 'dnd5e.spell'`,
-      ).get() as { data_json: string };
-      expect(JSON.parse(spell.data_json).rollSteps[0].terms).toContainEqual({
-        kind: 'flat',
-        scaling: 'fixed',
-        tiers: [],
-        value: 3,
-      });
-    } finally {
-      importedDatabase.close();
-    }
-  });
-
-  it('directly adds default tokens to the untouched format-15 fixture', async () => {
-    const { dialogs, rootDirectory, service } = await fixture();
-    dialogs.chooseImportPath.mockResolvedValueOnce(path.resolve(
-      'src/test/fixtures/archives/dnd5e-spell-flat-format-15.blackbox-campaign',
-    ));
-
-    await expect(service.importCampaign()).resolves.toMatchObject({
-      ok: true,
-      value: {
-        report: {
-          sourceRelease: '1.0.0-dev',
-          warnings: [
-            'Added a 1-by-1 default token using built-in artwork to 1 D&D character imported from archive format 15.',
-            'Server identity was not imported; a new TLS identity will be generated.',
-          ],
-        },
-      },
-    });
-    const importedDatabase = CampaignDatabase.open(
-      path.join(rootDirectory, importedId),
-    );
-    try {
-      const character = importedDatabase.connection.prepare(
-        `SELECT data_json FROM journal_entries
-         WHERE type_id = 'dnd5e.character'`,
-      ).get() as { data_json: string };
-      expect((JSON.parse(character.data_json) as Dnd5eCharacterData)
-        .defaultToken).toEqual({
-          imageAssetId: null,
-          inspector: { fieldIds: ['health', 'armor-class'] },
-          size: { height: 1, width: 1 },
-          type: 'linked',
-        });
-    } finally {
-      importedDatabase.close();
-    }
-  });
-
-  it('directly defaults Token Type in the untouched format-16 fixture', async () => {
-    const { dialogs, rootDirectory, service } = await fixture();
-    dialogs.chooseImportPath.mockResolvedValueOnce(path.resolve(
-      'src/test/fixtures/archives/dnd5e-default-token-format-16.blackbox-campaign',
-    ));
-
-    await expect(service.importCampaign()).resolves.toMatchObject({
-      ok: true,
-      value: {
-        report: {
-          sourceRelease: '1.0.0-dev',
-          warnings: [
-            'Set 1 D&D character to use Linked tokens when importing archive format 16.',
-            'Server identity was not imported; a new TLS identity will be generated.',
-          ],
-        },
-      },
-    });
-    const importedDatabase = CampaignDatabase.open(
-      path.join(rootDirectory, importedId),
-    );
-    try {
-      const character = importedDatabase.connection.prepare(
-        `SELECT data_json FROM journal_entries
-         WHERE type_id = 'dnd5e.character'`,
-      ).get() as { data_json: string };
-      expect((JSON.parse(character.data_json) as Dnd5eCharacterData)
-        .defaultToken.type).toBe('linked');
-    } finally {
-      importedDatabase.close();
-    }
-  });
-
-  it('directly normalizes unsupported HP text in the untouched format-17 fixture', async () => {
-    const { dialogs, rootDirectory, service } = await fixture();
-    dialogs.chooseImportPath.mockResolvedValueOnce(path.resolve(
-      'src/test/fixtures/archives/dnd5e-health-format-17.blackbox-campaign',
-    ));
-
-    await expect(service.importCampaign()).resolves.toMatchObject({
-      ok: true,
-      value: {
-        report: {
-          sourceRelease: '1.0.0-format-17-fixture',
-          warnings: [
-            'Replaced unsupported hit-point text in 1 D&D character and 0 Template token snapshots imported from archive format 17.',
-            'Server identity was not imported; a new TLS identity will be generated.',
-          ],
-        },
-      },
-    });
-    const importedDatabase = CampaignDatabase.open(
-      path.join(rootDirectory, importedId),
-    );
-    try {
-      const row = importedDatabase.connection.prepare(
-        `SELECT data_json FROM journal_entries
-         WHERE type_id = 'dnd5e.character'`,
-      ).get() as { data_json: string };
-      expect((JSON.parse(row.data_json) as Dnd5eCharacterData).health)
-        .toMatchObject({ currentHitPoints: '1', maximumHitPoints: '1' });
-    } finally {
-      importedDatabase.close();
-    }
-  });
-
-  it('directly adds Token Inspector defaults from the untouched format-18 fixture', async () => {
-    const { dialogs, rootDirectory, service } = await fixture();
-    dialogs.chooseImportPath.mockResolvedValueOnce(path.resolve(
-      'src/test/fixtures/archives/dnd5e-token-inspector-format-18.blackbox-campaign',
-    ));
-
-    await expect(service.importCampaign()).resolves.toMatchObject({
-      ok: true,
-      value: {
-        report: {
-          sourceRelease: '1.0.0-format-18-fixture',
-          warnings: [
-            'Added default Token Inspector fields to 1 D&D character and 0 Template token snapshots imported from archive format 18.',
-            'Server identity was not imported; a new TLS identity will be generated.',
-          ],
-        },
-      },
-    });
-    const importedDatabase = CampaignDatabase.open(
-      path.join(rootDirectory, importedId),
-    );
-    try {
-      const row = importedDatabase.connection.prepare(
-        `SELECT data_json FROM journal_entries
-         WHERE type_id = 'dnd5e.character'`,
-      ).get() as { data_json: string };
-      expect((JSON.parse(row.data_json) as Dnd5eCharacterData)
-        .defaultToken.inspector.fieldIds).toEqual(['health', 'armor-class']);
-    } finally {
-      importedDatabase.close();
-    }
-  });
-
-  it('directly imports the untouched format-19 Character Action fixture', async () => {
-    const { dialogs, rootDirectory, service } = await fixture();
-    dialogs.chooseImportPath.mockResolvedValueOnce(path.resolve(
-      'src/test/fixtures/archives/dnd5e-spell-save-dc-format-19.blackbox-campaign',
-    ));
-
-    await expect(service.importCampaign()).resolves.toMatchObject({
-      ok: true,
-      value: {
-        report: {
-          sourceRelease: '1.0.0-format-19-fixture',
-          warnings: [
-            'Server identity was not imported; a new TLS identity will be generated.',
-          ],
-        },
-      },
-    });
-    const importedDatabase = CampaignDatabase.open(
-      path.join(rootDirectory, importedId),
-    );
-    try {
-      const row = importedDatabase.connection.prepare(
-        `SELECT data_json FROM journal_entries
-         WHERE type_id = 'dnd5e.character'`,
-      ).get() as { data_json: string };
-      const data = JSON.parse(row.data_json) as Dnd5eCharacterData;
-      expect(data.actions[0].steps[0]).toMatchObject({
-        ability: 'charisma',
-        dcTerms: [
-          { kind: 'flat', value: 8 },
-          { kind: 'proficiency', scale: 'once' },
-          { ability: 'intelligence', kind: 'ability' },
-        ],
-        purpose: 'save',
-      });
-    } finally {
-      importedDatabase.close();
-    }
-  });
-
-  it.each([
-    [12, 'dnd5e-character-format-12.blackbox-campaign'],
-    [13, 'dnd5e-effect-steps-format-13.blackbox-campaign'],
-  ] as const)(
-    'includes Flat Value scaling in the direct format-%i converter',
-    async (version, fixtureName) => {
-      const directory = await mkdtemp(
-        path.join(tmpdir(), `blackbox-flat-format-${version}-`),
-      );
-      temporaryDirectories.push(directory);
-      await extractTar({
-        cwd: directory,
-        file: path.resolve(`src/test/fixtures/archives/${fixtureName}`),
-        gzip: true,
-        strict: true,
-      });
-      const connection = new DatabaseSync(path.join(directory, 'campaign.sqlite'));
-      try {
-        const row = connection.prepare(
-          `SELECT data_json FROM journal_entries
-           WHERE type_id = 'dnd5e.spell'`,
-        ).get() as { data_json: string };
-        const data = JSON.parse(row.data_json);
-        data.rollSteps.push({
-          criticalSourceStepId: null,
-          damageType: 'force',
-          id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
-          label: 'Legacy Flat Value',
-          purpose: 'damage',
-          terms: [{ kind: 'flat', value: -2 }],
-        });
-        connection.prepare(
-          `UPDATE journal_entries SET data_json = ?
-           WHERE type_id = 'dnd5e.spell'`,
-        ).run(JSON.stringify(data));
-
-        const warnings = version === 12
-          ? convertCampaignArchiveFormat12(connection)
-          : convertCampaignArchiveFormat13(connection);
-        expect(warnings).toContain(
-          `Marked 1 D&D Spell Flat Value term as fixed when importing archive format ${version}.`,
-        );
-        const converted = connection.prepare(
-          `SELECT data_json FROM journal_entries
-           WHERE type_id = 'dnd5e.spell'`,
-        ).get() as { data_json: string };
-        expect(JSON.parse(converted.data_json).rollSteps.at(-1).terms).toEqual([{
-          kind: 'flat',
-          scaling: 'fixed',
-          tiers: [],
-          value: -2,
-        }]);
-      } finally {
-        connection.close();
-      }
-    },
-  );
 
   it('treats canceled dialogs as successful no-ops', async () => {
     const { campaigns, dialogs, service } = await fixture();
@@ -1414,10 +710,11 @@ describe('CampaignArchiveService', () => {
   });
 
   it('salvages an unreadable campaign directory and trashes what it replaced', async () => {
-    const { campaigns, rootDirectory, service, trashItem } = await fixture();
+    const { campaignDirectory, campaigns, rootDirectory, service, trashItem } =
+      await fixture({ supersededFormat: true });
     const directory = await layUnreadableCampaign(
+      campaignDirectory,
       rootDirectory,
-      'dnd5e-character-format-3.blackbox-campaign',
     );
     const before = await campaigns.list();
     expect(before.ok ? before.value.map(({ name }) => name) : []).toContain(
@@ -1430,9 +727,9 @@ describe('CampaignArchiveService', () => {
       ok: true,
       value: {
         campaign: {
-          createdAt: '2026-08-06T22:00:00.000Z',
+          createdAt: '2026-08-01T12:00:00.000Z',
           id: importedId,
-          name: 'Format Three Character',
+          name: 'Lost Meridian',
           system: {
             id: 'dnd5e',
             settings: { defaultRulesVersion: '5.5e' },
@@ -1441,17 +738,8 @@ describe('CampaignArchiveService', () => {
         },
         originalTrashed: true,
         report: {
-          detectedFormat: 3,
-          warnings: [
-            'Added an empty Inventory to 1 D&D character imported from archive format 3.',
-            'Added an empty Actions collection to 1 D&D character imported from archive format 3.',
-            'Added zero Skill bonus and passive-score adjustments to 1 D&D character imported from archive format 3.',
-            'Removed Death Save counters from 1 D&D character imported from archive format 3.',
-            'Added an empty Custom Skills collection to 1 D&D character imported from archive format 3.',
-            'Added default Spellcasting values to 1 D&D character imported from archive format 3.',
-            'Added a 1-by-1 default token using built-in artwork to 1 D&D character imported from archive format 3.',
-            salvagedIdentityWarning,
-          ],
+          detectedFormat: supersededVersion,
+          warnings: [restoredSnapshotsWarning, salvagedIdentityWarning],
         },
       },
     });
@@ -1466,230 +754,22 @@ describe('CampaignArchiveService', () => {
       expect(
         salvagedDatabase.connection
           .prepare(
-            `SELECT name FROM journal_entries WHERE type_id = 'dnd5e.character'`,
+            `SELECT type_id FROM journal_entries ORDER BY type_id`,
           )
-          .get(),
-      ).toEqual({ name: 'Archive Hero' });
-      const row = salvagedDatabase.connection.prepare(
-        `SELECT data_json FROM journal_entries WHERE type_id = 'dnd5e.character'`,
-      ).get() as { data_json: string };
-      expect(JSON.parse(row.data_json).inventory).toEqual(
-        createDefaultDnd5eCharacterData().inventory,
-      );
+          .all(),
+      ).toEqual([
+        { type_id: 'dnd5e.character' },
+        { type_id: 'dnd5e.spell' },
+      ]);
     } finally {
       salvagedDatabase.close();
     }
   });
 
-  it('salvages format-5 item quantities into the current Character shape', async () => {
-    const { rootDirectory, service } = await fixture();
-    await layUnreadableCampaign(
-      rootDirectory,
-      'dnd5e-character-format-5.blackbox-campaign',
-    );
-
-    await expect(
-      service.salvageCampaign({ id: unreadableId }),
-    ).resolves.toMatchObject({
-      ok: true,
-      value: {
-        originalTrashed: true,
-        report: {
-          detectedFormat: 5,
-          warnings: [
-            'Set quantity to 1 for 2 Inventory items across 1 D&D character imported from archive format 5.',
-            'Added an empty Actions collection to 1 D&D character imported from archive format 5.',
-            'Added zero Skill bonus and passive-score adjustments to 1 D&D character imported from archive format 5.',
-            'Removed Death Save counters from 1 D&D character imported from archive format 5.',
-            'Added an empty Custom Skills collection to 1 D&D character imported from archive format 5.',
-            'Added default Spellcasting values to 1 D&D character imported from archive format 5.',
-            'Added a 1-by-1 default token using built-in artwork to 1 D&D character imported from archive format 5.',
-            salvagedIdentityWarning,
-          ],
-        },
-      },
-    });
-
-    const salvaged = CampaignDatabase.open(
-      path.join(rootDirectory, importedId),
-    );
-    try {
-      const row = salvaged.connection.prepare(
-        `SELECT data_json FROM journal_entries WHERE type_id = 'dnd5e.character'`,
-      ).get() as { data_json: string };
-      expect(JSON.parse(row.data_json).inventory.entries).toMatchObject([
-        { kind: 'item', quantity: 1 },
-        { contents: [{ kind: 'item', quantity: 1 }], kind: 'container' },
-      ]);
-    } finally {
-      salvaged.close();
-    }
-  });
-
-  it('salvages exact format-6 Characters by supplying empty Actions', async () => {
-    const { rootDirectory, service } = await fixture();
-    await layUnreadableCampaign(
-      rootDirectory,
-      'dnd5e-character-format-6.blackbox-campaign',
-    );
-
-    await expect(
-      service.salvageCampaign({ id: unreadableId }),
-    ).resolves.toMatchObject({
-      ok: true,
-      value: {
-        originalTrashed: true,
-        report: {
-          detectedFormat: 6,
-          warnings: [
-            'Added an empty Actions collection to 1 D&D character imported from archive format 6.',
-            'Added zero Skill bonus and passive-score adjustments to 1 D&D character imported from archive format 6.',
-            'Removed Death Save counters from 1 D&D character imported from archive format 6.',
-            'Added an empty Custom Skills collection to 1 D&D character imported from archive format 6.',
-            'Added default Spellcasting values to 1 D&D character imported from archive format 6.',
-            'Added a 1-by-1 default token using built-in artwork to 1 D&D character imported from archive format 6.',
-            salvagedIdentityWarning,
-          ],
-        },
-      },
-    });
-
-    const salvaged = CampaignDatabase.open(path.join(rootDirectory, importedId));
-    try {
-      const row = salvaged.connection.prepare(
-        `SELECT data_json FROM journal_entries WHERE type_id = 'dnd5e.character'`,
-      ).get() as { data_json: string };
-      expect(JSON.parse(row.data_json).actions).toEqual([]);
-    } finally {
-      salvaged.close();
-    }
-  });
-
-  it('recognizes and directly salvages the format-12 spell era', async () => {
-    const { rootDirectory, service } = await fixture();
-    await layUnreadableCampaign(
-      rootDirectory,
-      'dnd5e-character-format-12.blackbox-campaign',
-    );
-
-    await expect(
-      service.salvageCampaign({ id: unreadableId }),
-    ).resolves.toMatchObject({
-      ok: true,
-      value: {
-        report: {
-          detectedFormat: 12,
-          warnings: [
-            'Replaced manual Prepared Spells counts with empty spell lists for 1 D&D character imported from archive format 12; a count cannot identify specific Spell entries.',
-            'Added a 1-by-1 default token using built-in artwork to 1 D&D character imported from archive format 12.',
-            salvagedIdentityWarning,
-          ],
-        },
-      },
-    });
-  });
-
-  it('recognizes and directly salvages format-13 authored Effect steps', async () => {
-    const { rootDirectory, service } = await fixture();
-    await layUnreadableCampaign(
-      rootDirectory,
-      'dnd5e-effect-steps-format-13.blackbox-campaign',
-    );
-
-    await expect(
-      service.salvageCampaign({ id: unreadableId }),
-    ).resolves.toMatchObject({
-      ok: true,
-      value: {
-        report: {
-          detectedFormat: 13,
-          warnings: [
-            'Removed 1 authored Effect step from D&D Character Actions imported from archive format 13.',
-            'Removed 1 authored Effect step from D&D Spell Roll Actions imported from archive format 13.',
-            'Added a 1-by-1 default token using built-in artwork to 1 D&D character imported from archive format 13.',
-            salvagedIdentityWarning,
-          ],
-        },
-      },
-    });
-  });
-
-  it('salvages the intermediate permission schema without losing access data', async () => {
-    const { rootDirectory, service } = await fixture();
-    const directory = await layUnreadableCampaign(
-      rootDirectory,
-      'dnd5e-character-format-3.blackbox-campaign',
-    );
-    const intermediate = new DatabaseSync(
-      path.join(directory, 'campaign.sqlite'),
-    );
-    addIntermediatePermissionSchema(intermediate);
-    intermediate.prepare(
-      `UPDATE journal_entries
-       SET default_access = 'edit', permission_revision = 9
-       WHERE name = 'Archive Hero'`,
-    ).run();
-    intermediate.close();
-
-    await expect(
-      service.salvageCampaign({ id: unreadableId }),
-    ).resolves.toMatchObject({
-      ok: true,
-      value: {
-        campaign: { name: 'Format Three Character' },
-        originalTrashed: true,
-        report: {
-          detectedFormat: 4,
-          warnings: [
-            'Added an empty Inventory to 1 D&D character imported from archive format 4.',
-            'Added an empty Actions collection to 1 D&D character imported from archive format 4.',
-            'Added zero Skill bonus and passive-score adjustments to 1 D&D character imported from archive format 4.',
-            'Removed Death Save counters from 1 D&D character imported from archive format 4.',
-            'Added an empty Custom Skills collection to 1 D&D character imported from archive format 4.',
-            'Added default Spellcasting values to 1 D&D character imported from archive format 4.',
-            'Added a 1-by-1 default token using built-in artwork to 1 D&D character imported from archive format 4.',
-            salvagedIdentityWarning,
-          ],
-        },
-      },
-    });
-
-    const salvaged = CampaignDatabase.open(
-      path.join(rootDirectory, importedId),
-    );
-    try {
-      expect(salvaged.connection.prepare(
-        `SELECT default_access, permission_revision
-         FROM journal_entries WHERE name = 'Archive Hero'`,
-      ).get()).toEqual({
-        default_access: 'edit',
-        permission_revision: 9,
-      });
-      for (const [table, column] of [
-        ['journal_entries', 'permission_revision'],
-        ['assets', 'default_access'],
-        ['assets', 'permission_revision'],
-        ['scenes', 'default_access'],
-        ['scenes', 'permission_revision'],
-      ] as const) {
-        const columns = salvaged.connection
-          .prepare(`PRAGMA table_info('${table}')`)
-          .all() as Array<{ dflt_value: unknown; name: string }>;
-        expect(
-          columns.find(({ name }) => name === column)?.dflt_value,
-        ).toBeNull();
-      }
-    } finally {
-      salvaged.close();
-    }
-  });
-
   it('keeps the unreadable source available when moving it to trash fails', async () => {
-    const { campaigns, rootDirectory, service } = await fixture();
-    await layUnreadableCampaign(
-      rootDirectory,
-      'dnd5e-character-format-3.blackbox-campaign',
-    );
+    const { campaignDirectory, campaigns, rootDirectory, service } =
+      await fixture({ supersededFormat: true });
+    await layUnreadableCampaign(campaignDirectory, rootDirectory);
     vi.spyOn(campaigns, 'trash').mockResolvedValue({
       error: {
         code: 'storage_error',
@@ -1706,13 +786,7 @@ describe('CampaignArchiveService', () => {
         originalTrashed: false,
         report: {
           warnings: [
-            'Added an empty Inventory to 1 D&D character imported from archive format 3.',
-            'Added an empty Actions collection to 1 D&D character imported from archive format 3.',
-            'Added zero Skill bonus and passive-score adjustments to 1 D&D character imported from archive format 3.',
-            'Removed Death Save counters from 1 D&D character imported from archive format 3.',
-            'Added an empty Custom Skills collection to 1 D&D character imported from archive format 3.',
-            'Added default Spellcasting values to 1 D&D character imported from archive format 3.',
-            'Added a 1-by-1 default token using built-in artwork to 1 D&D character imported from archive format 3.',
+            restoredSnapshotsWarning,
             salvagedIdentityWarning,
             'The unreadable campaign could not be moved to the trash; ' +
               'delete it from the campaign list.',
@@ -1726,36 +800,27 @@ describe('CampaignArchiveService', () => {
     );
   });
 
-  it('carries conversion warnings through a salvage', async () => {
-    const { rootDirectory, service } = await fixture();
-    await layUnreadableCampaign(
-      rootDirectory,
-      'dnd5e-character-format-1.blackbox-campaign',
-    );
+  it('refuses a campaign that no superseded format wrote', async () => {
+    const { campaignDirectory, campaigns, rootDirectory, service, trashItem } =
+      await fixture();
+    await layUnreadableCampaign(campaignDirectory, rootDirectory);
 
     await expect(
       service.salvageCampaign({ id: unreadableId }),
-    ).resolves.toMatchObject({
-      ok: true,
-      value: {
-        campaign: { name: 'Format One Character' },
-        report: {
-          detectedFormat: 1,
-          warnings: [
-            'Added empty Resources collections to 1 D&D character imported from archive format 1.',
-            'Added empty Features collections to 1 D&D character imported from archive format 1.',
-            'Added an empty Inventory to 1 D&D character imported from archive format 1.',
-            'Added an empty Actions collection to 1 D&D character imported from archive format 1.',
-            'Added zero Skill bonus and passive-score adjustments to 1 D&D character imported from archive format 1.',
-            'Removed Death Save counters from 1 D&D character imported from archive format 1.',
-            'Added an empty Custom Skills collection to 1 D&D character imported from archive format 1.',
-            'Added default Spellcasting values to 1 D&D character imported from archive format 1.',
-            'Added a 1-by-1 default token using built-in artwork to 1 D&D character imported from archive format 1.',
-            salvagedIdentityWarning,
-          ],
-        },
+    ).resolves.toEqual({
+      error: {
+        code: 'unsalvageable',
+        message:
+          'This campaign’s structure matches no earlier release that ' +
+          'Salvage can convert.',
       },
+      ok: false,
     });
+    expect(trashItem).not.toHaveBeenCalled();
+    const listed = await campaigns.list();
+    expect(listed.ok ? listed.value.map(({ id }) => id) : []).toEqual(
+      expect.arrayContaining([unreadableId, sourceId]),
+    );
   });
 
   it('refuses a campaign whose structure is already current', async () => {
@@ -1780,10 +845,12 @@ describe('CampaignArchiveService', () => {
   });
 
   it('names the game system it cannot open rather than refusing blankly', async () => {
-    const { rootDirectory, service } = await fixture();
+    const { campaignDirectory, rootDirectory, service } = await fixture({
+      supersededFormat: true,
+    });
     const directory = await layUnreadableCampaign(
+      campaignDirectory,
       rootDirectory,
-      'dnd5e-character-format-3.blackbox-campaign',
     );
     const connection = new DatabaseSync(
       path.join(directory, 'campaign.sqlite'),
@@ -1810,21 +877,14 @@ describe('CampaignArchiveService', () => {
   });
 
   it('marks a salvaged copy as salvaged when its name is already taken', async () => {
-    const { rootDirectory, service } = await fixture();
-    const directory = await layUnreadableCampaign(
+    const { campaignDirectory, rootDirectory, service } = await fixture({
+      supersededFormat: true,
+    });
+    await layUnreadableCampaign(
+      campaignDirectory,
       rootDirectory,
-      'dnd5e-character-format-3.blackbox-campaign',
+      'Iron Meridian',
     );
-    const connection = new DatabaseSync(
-      path.join(directory, 'campaign.sqlite'),
-    );
-    connection
-      .prepare(
-        `UPDATE campaign_metadata SET name = 'Iron Meridian'
-         WHERE singleton = 1`,
-      )
-      .run();
-    connection.close();
 
     await expect(
       service.salvageCampaign({ id: unreadableId }),

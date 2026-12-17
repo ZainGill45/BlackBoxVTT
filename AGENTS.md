@@ -17,19 +17,31 @@ make those relationships clear in the code instead.
   historical readers, conversion logic, fixtures, and reports stay localized
   there. Import always constructs and validates a fresh canonical campaign and
   commits it atomically rather than upgrading a live campaign in place.
+- Archive compatibility covers only formats that a published release shipped.
+  Formats written only by development builds are unsupported, like
+  development-build local data, and are refused rather than converted. Format
+  20 is the first supported archive format.
 - A campaign on disk carries no archive envelope, so salvage recognizes the
   format its data was written in rather than reading a declared one. Format
   recognition is permitted only at the archive boundary: it matches a frozen
   historical shape exactly or refuses, and never runs in normal runtime
   repositories or validators. A near match is not a match, and a recognized
   format is converted by the same direct converter an import would use.
+  Recognition and input validation for a superseded format use a frozen copy
+  of that format's shape and never depend on current runtime validators,
+  defaults, or constants; only a converter's output is held to today's
+  validators.
 - A change to the canonical campaign persistence or authored-data shape is
   incomplete until the archive pipeline has been reviewed and updated in the
-  same change. When the encoded archive shape changes, preserve a representative
-  fixture from the previous format, advance the archive format identifier,
-  update the current exporter, and add a direct previous-format-to-current
-  converter. Tests must prove that the untouched historical fixture imports
-  into a fresh current campaign and must assert the resulting import report.
+  same change. The archive format identifier advances at most once per
+  release: the first change after a release that alters the encoded shape
+  advances it, preserves a representative fixture of the released format,
+  updates the current exporter, and adds a direct converter from the released
+  format to the current one, plus a salvage recognizer when the on-disk shape
+  changed. Later changes before the next release update that converter and its
+  asserted report rather than adding formats. Tests must prove that the
+  untouched historical fixture imports into a fresh current campaign and must
+  assert the resulting import report.
 - Archive conversion is best-effort and explicit: preserve recognizable data,
   apply current defaults where information is absent, and report every
   adjustment, omission, or failure that matters to the user. Do not silently

@@ -33,32 +33,14 @@ import {
 import { fail } from '../shared/result';
 import { isAssetManifest } from './assetRepository';
 import {
-  type CampaignSalvageConversion,
-  detectCampaignFormatVersion,
+  detectCampaignFormat,
   findUnsupportedSystemReason,
   readCampaignIdentity,
+  recognizesCampaignFormat,
+  SUPERSEDED_CAMPAIGN_FORMATS,
+  type SupersededCampaignFormat,
 } from './campaignArchiveDetect';
 import { CampaignDataRefusal } from './campaignArchiveRefusal';
-import { convertCampaignArchiveFormat1 } from './campaignArchiveFormat1';
-import { convertCampaignArchiveFormat2 } from './campaignArchiveFormat2';
-import { convertCampaignArchiveFormat3 } from './campaignArchiveFormat3';
-import { convertCampaignArchiveFormat4 } from './campaignArchiveFormat4';
-import { convertCampaignArchiveFormat5 } from './campaignArchiveFormat5';
-import { convertCampaignArchiveFormat6 } from './campaignArchiveFormat6';
-import { convertCampaignArchiveFormat7 } from './campaignArchiveFormat7';
-import { convertCampaignArchiveFormat8 } from './campaignArchiveFormat8';
-import { convertCampaignArchiveFormat9 } from './campaignArchiveFormat9';
-import { convertCampaignArchiveFormat10 } from './campaignArchiveFormat10';
-import { convertCampaignArchiveFormat11 } from './campaignArchiveFormat11';
-import { convertCampaignArchiveFormat12 } from './campaignArchiveFormat12';
-import { convertCampaignArchiveFormat13 } from './campaignArchiveFormat13';
-import { convertCampaignArchiveFormat14 } from './campaignArchiveFormat14';
-import { convertCampaignArchiveFormat15 } from './campaignArchiveFormat15';
-import { convertCampaignArchiveFormat16 } from './campaignArchiveFormat16';
-import { convertCampaignArchiveFormat17 } from './campaignArchiveFormat17';
-import { convertCampaignArchiveFormat18 } from './campaignArchiveFormat18';
-import { convertCampaignArchiveFormat19 } from './campaignArchiveFormat19';
-import { normalizeIntermediatePermissionSchema } from './campaignArchiveSteps';
 import type { CampaignRepository } from './campaignRepository';
 import {
   CAMPAIGN_DATABASE_FILENAME,
@@ -67,37 +49,12 @@ import {
 import { MutationQueue } from './storage/mutationQueue';
 
 const ARCHIVE_EXTENSION = '.blackbox-campaign';
-const ARCHIVE_FORMAT_VERSION = 20 as const;
 /**
- * Every superseded format converts straight to the current shape. The map is a
- * set of direct routes, not a ladder: no entry runs another entry to finish.
+ * The format this release exports. Format 20 is the first supported format;
+ * every number before it was written only by development builds and is
+ * refused like any other format this release does not know.
  */
-const ARCHIVE_FORMAT_CONVERTERS = {
-  1: convertCampaignArchiveFormat1,
-  2: convertCampaignArchiveFormat2,
-  3: convertCampaignArchiveFormat3,
-  4: convertCampaignArchiveFormat4,
-  5: convertCampaignArchiveFormat5,
-  6: convertCampaignArchiveFormat6,
-  7: convertCampaignArchiveFormat7,
-  8: convertCampaignArchiveFormat8,
-  9: convertCampaignArchiveFormat9,
-  10: convertCampaignArchiveFormat10,
-  11: convertCampaignArchiveFormat11,
-  12: convertCampaignArchiveFormat12,
-  13: convertCampaignArchiveFormat13,
-  14: convertCampaignArchiveFormat14,
-  15: convertCampaignArchiveFormat15,
-  16: convertCampaignArchiveFormat16,
-  17: convertCampaignArchiveFormat17,
-  18: convertCampaignArchiveFormat18,
-  19: convertCampaignArchiveFormat19,
-} as const;
-type SupersededArchiveFormatVersion = keyof typeof ARCHIVE_FORMAT_CONVERTERS;
-const SALVAGE_CONVERTERS = {
-  ...ARCHIVE_FORMAT_CONVERTERS,
-  'permission-defaults': normalizeIntermediatePermissionSchema,
-} satisfies Record<CampaignSalvageConversion, (connection: DatabaseSync) => string[]>;
+const ARCHIVE_FORMAT_VERSION = 20 as const;
 const ARCHIVE_KIND = 'blackbox-campaign' as const;
 const EXPORT_MANIFEST_FILENAME = 'export.json';
 const MAX_ARCHIVE_BYTES = 64 * 1024 ** 3;
@@ -118,7 +75,7 @@ const SALVAGE_IDENTITY_WARNING =
 interface CampaignArchiveEnvelope {
   campaign: CampaignManifest;
   exportedAt: string;
-  formatVersion: typeof ARCHIVE_FORMAT_VERSION | SupersededArchiveFormatVersion;
+  formatVersion: number;
   kind: typeof ARCHIVE_KIND;
   sourceRelease: string;
 }
@@ -143,6 +100,8 @@ interface CampaignArchiveServiceOptions {
   now?: () => Date;
   rootDirectory: string;
   sourceRelease: string;
+  /** The formats this service can convert; tests may supply their own. */
+  supersededFormats?: readonly SupersededCampaignFormat[];
   warn?: (message: string, error?: unknown) => void;
 }
 
@@ -159,20 +118,24 @@ function isTimestamp(value: unknown): value is string {
 
 function isSupportedArchiveFormatVersion(
   value: unknown,
-): value is CampaignArchiveEnvelope['formatVersion'] {
+  formats: readonly SupersededCampaignFormat[],
+): value is number {
   return (
     value === ARCHIVE_FORMAT_VERSION ||
-    Object.hasOwn(ARCHIVE_FORMAT_CONVERTERS, String(value))
+    formats.some((format) => format.version === value)
   );
 }
 
-function isArchiveEnvelope(value: unknown): value is CampaignArchiveEnvelope {
+function isArchiveEnvelope(
+  value: unknown,
+  formats: readonly SupersededCampaignFormat[],
+): value is CampaignArchiveEnvelope {
   if (!value || typeof value !== 'object') return false;
   const envelope = value as Partial<CampaignArchiveEnvelope>;
   const campaign = envelope.campaign as Partial<CampaignManifest> | undefined;
   return (
     envelope.kind === ARCHIVE_KIND &&
-    isSupportedArchiveFormatVersion(envelope.formatVersion) &&
+    isSupportedArchiveFormatVersion(envelope.formatVersion, formats) &&
     typeof envelope.sourceRelease === 'string' &&
     envelope.sourceRelease.length >= 1 &&
     envelope.sourceRelease.length <= 128 &&
@@ -313,7 +276,10 @@ async function inspectArchive(archivePath: string): Promise<void> {
   }
 }
 
-async function readEnvelope(directory: string): Promise<CampaignArchiveEnvelope> {
+async function readEnvelope(
+  directory: string,
+  formats: readonly SupersededCampaignFormat[],
+): Promise<CampaignArchiveEnvelope> {
   const source = await readFile(
     path.join(directory, EXPORT_MANIFEST_FILENAME),
     'utf8',
@@ -330,14 +296,14 @@ async function readEnvelope(directory: string): Promise<CampaignArchiveEnvelope>
     'kind' in envelope &&
     envelope.kind === ARCHIVE_KIND &&
     'formatVersion' in envelope &&
-    !isSupportedArchiveFormatVersion(envelope.formatVersion)
+    !isSupportedArchiveFormatVersion(envelope.formatVersion, formats)
   ) {
     throw new CampaignDataRefusal(
       'This campaign archive format is not supported.',
       'unsupported_archive',
     );
   }
-  if (!isArchiveEnvelope(envelope)) {
+  if (!isArchiveEnvelope(envelope, formats)) {
     throw new Error('Campaign archive manifest is malformed.');
   }
   return envelope;
@@ -468,10 +434,12 @@ function openValidatedCampaign(directory: string): CampaignDatabase {
  * a Salvage button that refuses without saying why leaves the Game Master
  * with nothing to act on.
  */
-function recognizeCampaign(directory: string): {
-  conversion: CampaignSalvageConversion;
+function recognizeCampaign(
+  directory: string,
+  formats: readonly SupersededCampaignFormat[],
+): {
+  format: SupersededCampaignFormat;
   identity: { id: string; name: string };
-  version: CampaignArchiveEnvelope['formatVersion'];
 } {
   const databasePath = path.join(directory, CAMPAIGN_DATABASE_FILENAME);
   if (!existsSync(databasePath)) {
@@ -503,7 +471,7 @@ function recognizeCampaign(directory: string): {
         'This campaign’s database is damaged and cannot be salvaged.',
       );
     }
-    const detected = detectCampaignFormatVersion(connection);
+    const detected = detectCampaignFormat(connection, formats);
     if (!detected.ok) throw new CampaignDataRefusal(detected.reason);
     /* The game system is not asked about here: a converter runs between this
        and the canonical open, so the open is where that answer belongs. */
@@ -513,15 +481,44 @@ function recognizeCampaign(directory: string): {
         'This campaign does not record a usable name and ID.',
       );
     }
-    return {
-      conversion: 'conversion' in detected
-        ? detected.conversion
-        : detected.version,
-      identity,
-      version: detected.version,
-    };
+    return { format: detected.format, identity };
   } finally {
     connection.close();
+  }
+}
+
+/**
+ * Runs one converter against a staged copy with foreign-key enforcement
+ * paused while parent tables are rebuilt. The completed schema is checked
+ * before it commits, and the connection's setting is always restored.
+ */
+function convertStagedCampaign(
+  connection: DatabaseSync,
+  format: SupersededCampaignFormat,
+): string[] {
+  const foreignKeys = connection
+    .prepare('PRAGMA foreign_keys')
+    .get() as { foreign_keys?: unknown } | undefined;
+  const restoreForeignKeys = foreignKeys?.foreign_keys === 1;
+  let transactionOpen = false;
+  connection.exec('PRAGMA foreign_keys = OFF');
+  try {
+    connection.exec('BEGIN IMMEDIATE');
+    transactionOpen = true;
+    const warnings = format.convert(connection);
+    if (connection.prepare('PRAGMA foreign_key_check').get()) {
+      throw new Error('Archive conversion produced invalid foreign keys.');
+    }
+    connection.exec('COMMIT');
+    transactionOpen = false;
+    return warnings;
+  } catch (error) {
+    if (transactionOpen) connection.exec('ROLLBACK');
+    throw error;
+  } finally {
+    connection.exec(
+      `PRAGMA foreign_keys = ${restoreForeignKeys ? 'ON' : 'OFF'}`,
+    );
   }
 }
 
@@ -533,6 +530,7 @@ export class CampaignArchiveService {
   private readonly now: () => Date;
   private readonly rootDirectory: string;
   private readonly sourceRelease: string;
+  private readonly supersededFormats: readonly SupersededCampaignFormat[];
   private readonly warn: (message: string, error?: unknown) => void;
 
   constructor({
@@ -542,6 +540,7 @@ export class CampaignArchiveService {
     now = () => new Date(),
     rootDirectory,
     sourceRelease,
+    supersededFormats = SUPERSEDED_CAMPAIGN_FORMATS,
     warn = console.warn,
   }: CampaignArchiveServiceOptions) {
     this.campaigns = campaigns;
@@ -550,6 +549,7 @@ export class CampaignArchiveService {
     this.now = now;
     this.rootDirectory = path.resolve(rootDirectory);
     this.sourceRelease = sourceRelease;
+    this.supersededFormats = supersededFormats;
     this.warn = warn;
   }
 
@@ -667,14 +667,22 @@ export class CampaignArchiveService {
           preserveOwner: false,
           strict: true,
         });
-        const envelope = await readEnvelope(extractedDirectory);
+        const envelope = await readEnvelope(
+          extractedDirectory,
+          this.supersededFormats,
+        );
+        const format = envelope.formatVersion === ARCHIVE_FORMAT_VERSION
+          ? null
+          : this.supersededFormats.find(
+            (candidate) => candidate.version === envelope.formatVersion,
+          ) ?? null;
         const { campaign, warnings } = await this.installCampaign({
           duplicateLabel: 'Imported',
           expected: {
             id: envelope.campaign.id,
             name: envelope.campaign.name,
           },
-          formatVersion: envelope.formatVersion,
+          format,
           source: extractedDirectory,
         });
         return {
@@ -733,12 +741,14 @@ export class CampaignArchiveService {
         if (!target?.isDirectory() || target.isSymbolicLink()) {
           return failure('not_found', 'Campaign could not be found.');
         }
-        const { conversion, identity, version } = recognizeCampaign(directory);
+        const { format, identity } = recognizeCampaign(
+          directory,
+          this.supersededFormats,
+        );
         const { campaign, warnings } = await this.installCampaign({
-          conversion,
           duplicateLabel: 'Salvaged',
           expected: identity,
-          formatVersion: version,
+          format,
           source: directory,
         });
         const salvaged = [...warnings, SALVAGE_IDENTITY_WARNING];
@@ -754,7 +764,7 @@ export class CampaignArchiveService {
           value: {
             campaign,
             originalTrashed: trashed.ok,
-            report: { detectedFormat: version, warnings: salvaged },
+            report: { detectedFormat: format.version, warnings: salvaged },
           },
         };
       } catch (error) {
@@ -779,22 +789,13 @@ export class CampaignArchiveService {
    * staging, and only a finished campaign is ever moved into place.
    */
   private async installCampaign(options: {
-    conversion?: CampaignSalvageConversion;
     duplicateLabel: string;
     expected: { id: string; name: string };
-    formatVersion: CampaignArchiveEnvelope['formatVersion'];
+    /** The superseded format to convert from, or null for today's format. */
+    format: SupersededCampaignFormat | null;
     source: string;
   }): Promise<{ campaign: CampaignManifest; warnings: string[] }> {
-    const {
-      conversion: requestedConversion,
-      duplicateLabel,
-      expected,
-      formatVersion,
-      source,
-    } = options;
-    const conversion = requestedConversion ?? (
-      formatVersion === ARCHIVE_FORMAT_VERSION ? null : formatVersion
-    );
+    const { duplicateLabel, expected, format, source } = options;
     const id = this.createId();
     if (!UUID_PATTERN.test(id)) {
       throw new Error('Campaign ID generator returned an invalid UUID.');
@@ -815,7 +816,7 @@ export class CampaignArchiveService {
         CAMPAIGN_DATABASE_FILENAME,
       );
       let conversionWarnings: string[] = [];
-      if (conversion !== null) {
+      if (format !== null) {
         const archivedConnection = new DatabaseSync(
           path.join(source, CAMPAIGN_DATABASE_FILENAME),
           { readOnly: true },
@@ -827,8 +828,17 @@ export class CampaignArchiveService {
         }
         const conversionConnection = new DatabaseSync(stagedDatabasePath);
         try {
-          conversionWarnings = SALVAGE_CONVERTERS[conversion](
+          /* An archive only declares its format; a converter is written for
+             that format's exact shape and must never see anything else. */
+          if (!recognizesCampaignFormat(format, conversionConnection)) {
+            throw new CampaignDataRefusal(
+              'This campaign archive’s data does not match the format it ' +
+                'declares.',
+            );
+          }
+          conversionWarnings = convertStagedCampaign(
             conversionConnection,
+            format,
           );
         } finally {
           conversionConnection.close();
