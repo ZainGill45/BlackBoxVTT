@@ -205,7 +205,7 @@ const createWindow = () => {
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
-      preload: path.join(__dirname, 'preload.js'),
+      preload: path.join(__dirname, 'preload.cjs'),
       sandbox: true,
     },
   });
@@ -416,7 +416,7 @@ app.whenReady().then(async () => {
       );
     },
     networkManager,
-    preloadPath: path.join(__dirname, 'detachedCharacterPreload.js'),
+    preloadPath: path.join(__dirname, 'detachedCharacterPreload.cjs'),
   });
   journalManager.on('local-changed', (event: {
     campaignId: string;

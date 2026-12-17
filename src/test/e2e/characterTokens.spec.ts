@@ -94,6 +94,11 @@ async function setTokenType(sheet: Locator, type: 'Linked' | 'Template'): Promis
   const confirmation = sheet.page().getByRole('dialog', {
     name: 'Change Token Type?',
   });
+  // The sheet saves and counts the tokens the change would convert before it
+  // either asks or commits, so wait for whichever of those it does.
+  await expect(
+    confirmation.or(trigger.filter({ hasText: type })).first(),
+  ).toBeVisible();
   if (await confirmation.isVisible()) {
     await confirmation.getByRole('button', { name: 'Change Token Type' }).click();
     await expect(confirmation).toBeHidden();
@@ -351,8 +356,8 @@ test.describe('Character token workflows', () => {
     });
     await expect.poll(async () => sceneTokens(await readScene(gm.window, CAMPAIGN)).length)
       .toBe(2);
-    let scene = await readScene(gm.window, CAMPAIGN);
-    let tokens = sceneTokens(scene);
+    const scene = await readScene(gm.window, CAMPAIGN);
+    const tokens = sceneTokens(scene);
     expect(tokens.map(({ source }) => source.kind)).toEqual(['linked', 'linked']);
     expect(new Set(tokens.map(({ assetId }) => assetId)).size).toBe(1);
     expect(tokens[0].assetId).not.toBe(DEFAULT_TOKEN_ASSET_ID);
@@ -370,8 +375,6 @@ test.describe('Character token workflows', () => {
     await resizeToken(gm.window, firstTarget, 'Open Character Sheet');
     await expect.poll(async () => sceneTokens(await readScene(gm.window, CAMPAIGN))[0].width)
       .toBeGreaterThan(originalWidth);
-    scene = await readScene(gm.window, CAMPAIGN);
-    tokens = sceneTokens(scene);
     await openTokenContext(gm.window, firstTarget, 'Open Character Sheet');
     await gm.window.getByRole('menuitem', { name: 'Save as Default Size' }).click();
     const saved = gm.window.getByRole('dialog', { name: 'Character Token' });
@@ -502,8 +505,6 @@ test.describe('Character token workflows', () => {
       sceneTokens(await readScene(gm.window, CAMPAIGN)).map(({ assetId }) => assetId),
     ).toEqual([originalArtwork, originalArtwork]);
 
-    scene = await readScene(gm.window, CAMPAIGN);
-    tokens = sceneTokens(scene);
     const secondCentre = await findTokenPoint(gm.window, {
       x: centre.x + 120,
       y: centre.y,

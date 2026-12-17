@@ -377,7 +377,6 @@ function findClosing(value: string, opening: number, closing: string): number {
 function parseSectionHeader(
   source: string,
 ): Omit<ChatRollOrdinarySectionDefinition, 'notation'> | null {
-  let position = 0;
   let labelEnd = source.length;
   for (const delimiter of ['(', '[']) {
     const found = findUnescaped(source, delimiter);
@@ -389,7 +388,7 @@ function parseSectionHeader(
   if (!label) {
     return null;
   }
-  position = labelEnd;
+  let position = labelEnd;
   const modifiers: ChatRollModifierDefinition[] = [];
   let typeLabel: string | null = null;
   while (position < source.length) {

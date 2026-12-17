@@ -401,8 +401,16 @@ describe('RichTextEditor links', () => {
     (document as Document & { elementFromPoint: unknown }).elementFromPoint =
       () => anchor;
 
-    // Not cancelled, so ProseMirror still gets to place the caret in the link.
-    expect(fireEvent.mouseDown(anchor, { button: 0 })).toBe(true);
+    const textbox = screen.getByRole('textbox', { name: 'Page content' });
+    // The editor's link handling leaves the click to ProseMirror, which takes
+    // focus and places the caret in the link text instead of following it.
+    const clickIntoLink = () => {
+      fireEvent.mouseDown(anchor, { button: 0 });
+      fireEvent.mouseUp(anchor, { button: 0 });
+    };
+    clickIntoLink();
+    expect(textbox).toHaveFocus();
+    expect(anchor.contains(window.getSelection()?.anchorNode ?? null)).toBe(true);
     expect(onOpenLink).not.toHaveBeenCalled();
 
     // Alt goes down here and is released while another window has focus, so the
@@ -412,7 +420,11 @@ describe('RichTextEditor links', () => {
     fireEvent.mouseMove(window, { altKey: false });
     expect(root).not.toHaveAttribute('data-alt-held');
 
-    expect(fireEvent.mouseDown(anchor, { button: 0 })).toBe(true);
+    textbox.blur();
+    window.getSelection()?.removeAllRanges();
+    clickIntoLink();
+    expect(textbox).toHaveFocus();
+    expect(anchor.contains(window.getSelection()?.anchorNode ?? null)).toBe(true);
     expect(onOpenLink).not.toHaveBeenCalled();
   });
 

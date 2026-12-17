@@ -16,8 +16,6 @@ import type {
   PDFDocumentProxy,
   RenderTask,
 } from 'pdfjs-dist';
-// Vite resolves the worker URL at build time; ESLint's Node resolver does not.
-// eslint-disable-next-line import/no-unresolved
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { Button } from '../../components/ui/Button';
 import { CanonicalLoader } from '../../components/ui/CanonicalLoader';

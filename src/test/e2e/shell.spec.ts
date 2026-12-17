@@ -22,7 +22,7 @@ import { importFixture, revealAsset } from './support/stage';
 const CAMPAIGN = 'Emberfall';
 const require = createRequire(__filename);
 const electronBinary = require('electron') as string;
-const mainEntry = path.resolve(__dirname, '../../../.vite/build/main.js');
+const mainEntry = path.resolve(__dirname, '../../../.vite/build/main.cjs');
 
 test.describe('asset pipeline through the shell', () => {
   const apps = new AppFixture();

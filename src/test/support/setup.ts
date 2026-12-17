@@ -32,6 +32,13 @@ if (!Range.prototype.getBoundingClientRect) {
   });
 }
 
+// ProseMirror places a mouse-set caret on the correct side of a line break
+// with Selection.modify, which Chromium implements. jsdom has no layout, so
+// there is no line boundary to move to; the selection stays where it is.
+if (!Selection.prototype.modify) {
+  Selection.prototype.modify = () => {};
+}
+
 // jsdom does not decode images; the map texture load resolves instead of hanging.
 if (!HTMLImageElement.prototype.decode) {
   HTMLImageElement.prototype.decode = () => Promise.resolve();

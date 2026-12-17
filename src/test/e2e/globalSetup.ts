@@ -14,9 +14,9 @@ const root = path.resolve(__dirname, '../../..');
 export default function globalSetup(): void {
   if (process.env.E2E_SKIP_BUILD === '1') {
     const requiredArtifacts = [
-      '.vite/build/main.js',
-      '.vite/build/preload.js',
-      '.vite/build/detachedCharacterPreload.js',
+      '.vite/build/main.cjs',
+      '.vite/build/preload.cjs',
+      '.vite/build/detachedCharacterPreload.cjs',
       '.vite/renderer/main_window/detached-character.html',
       '.vite/renderer/main_window/index.html',
     ];

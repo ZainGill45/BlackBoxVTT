@@ -16,9 +16,6 @@ export async function loadImageResource(
   }
   const blob = await response.blob();
   if (blob.type === 'image/gif') {
-    // Pixi exposes GIF support as an intentional package subpath; the ESLint
-    // resolver does not understand package subpaths without `exports`.
-    // eslint-disable-next-line import/no-unresolved
     const { GifSource, GifSprite } = await import('pixi.js/gif');
     return {
       gif: GifSource.from(await blob.arrayBuffer()),

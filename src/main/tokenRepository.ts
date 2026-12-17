@@ -327,7 +327,7 @@ export class TokenRepository {
       }
       const settings = this.database.readSystem().settings;
       const fields = inspector.readFields(settings, resolved.data);
-      let data: JsonValue | null = null;
+      let data: JsonValue | null;
       if (change.kind === 'value') {
         const field = fields.find(({ id }) => id === change.fieldId);
         if (

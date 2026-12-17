@@ -2050,7 +2050,6 @@ export class SceneRepository {
         ) {
           break;
         }
-        command = undefined;
       }
       source.set(key, stack);
       if (!command) {

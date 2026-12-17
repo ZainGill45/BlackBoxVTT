@@ -150,7 +150,7 @@ describe('JournalWindowManager', () => {
       networkManager: {
         getActiveCampaignSystem: vi.fn(() => system),
       } as unknown as NetworkManager,
-      preloadPath: 'detachedCharacterPreload.js',
+      preloadPath: 'detachedCharacterPreload.cjs',
     });
   });
 

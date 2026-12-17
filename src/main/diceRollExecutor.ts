@@ -58,7 +58,7 @@ export class DiceRollExecutor {
 
   constructor({
     createWorker = () =>
-      new Worker(path.join(__dirname, 'diceRollWorker.js')),
+      new Worker(path.join(__dirname, 'diceRollWorker.cjs')),
     now = Date.now,
   }: DiceRollExecutorOptions = {}) {
     this.createWorker = createWorker;

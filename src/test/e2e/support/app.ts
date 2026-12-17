@@ -71,7 +71,7 @@ export async function launchApp(existingUserDataPath?: string): Promise<Launched
     app = await electron.launch({
       executablePath: electronBinary,
       args: [
-        path.join(root, '.vite/build/main.js'),
+        path.join(root, '.vite/build/main.cjs'),
         `--user-data-dir=${userDataPath}`,
       ],
       cwd: root,

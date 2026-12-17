@@ -514,7 +514,7 @@ export function analyzeDnd5eSpellRollStep(step: Dnd5eSpellRollStep): {
 } {
   const issues: string[] = [];
   if (step.label.trim().length === 0) issues.push('A label is required.');
-  let summary = '';
+  let summary: string;
   if (step.purpose === 'attack') {
     summary = step.attackBonus.kind === 'spell-attack-bonus'
       ? 'd20 + Spell Attack Bonus'
