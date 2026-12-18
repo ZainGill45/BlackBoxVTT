@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { ChatMessage } from '../../../shared/chat';
 import type { SystemJournalEntry } from '../../../shared/journal';
-import type { CharacterSheetJournalApi } from '../../../shared/journalWindows';
+import type { DetachedEntryJournalApi } from '../../../shared/journalWindows';
 import { createDefaultCampaignSystemState } from '../../../systems/catalog';
 import {
   createDefaultDnd5eCharacterData,
@@ -120,7 +120,7 @@ function successfulMessage(): ChatMessage {
 
 function renderCharacterSheet(initial = characterEntry()) {
   let server = initial;
-  const journalApi: CharacterSheetJournalApi = {
+  const journalApi: DetachedEntryJournalApi = {
     getEntry: vi.fn(async () => ({ ok: true as const, value: server })),
     list: vi.fn(async () => ({
       ok: true as const,
@@ -700,7 +700,7 @@ describe('CharacterSheetModal chat actions', () => {
     };
     let conflicted = false;
     const updateEntryData = vi.fn(async (
-      input: Parameters<CharacterSheetJournalApi['updateEntryData']>[0],
+      input: Parameters<DetachedEntryJournalApi['updateEntryData']>[0],
     ) => {
       if (!conflicted) {
         conflicted = true;
@@ -719,7 +719,7 @@ describe('CharacterSheetModal chat actions', () => {
       };
       return { ok: true as const, value: server };
     });
-    const journalApi: CharacterSheetJournalApi = {
+    const journalApi: DetachedEntryJournalApi = {
       getEntry: vi.fn(async ({ entryId }) => ({
         ok: true as const,
         value: entryId === spellId ? spell : server,

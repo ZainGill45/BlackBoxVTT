@@ -274,6 +274,8 @@ export interface SceneRendererInteraction {
   canEditImages?: boolean;
   editableTokenEntryIds?: ReadonlySet<string>;
   inspectableTokenEntryIds?: ReadonlySet<string>;
+  /** Each token-bearing Journal entry's type label, keyed by entry id. */
+  tokenEntryLabels?: ReadonlyMap<string, string>;
   editable: boolean;
   measureEnabled?: boolean;
   paintEnabled?: boolean;
@@ -3358,12 +3360,17 @@ export class SceneRenderer implements SceneRendererHandle {
         const alreadyUsesLinkedDefault =
           linkedToken.source.kind === 'linked' &&
           linkedToken.size.kind === 'default';
+        /* Named by the source's system; a source the Journal no longer shows
+           has no known type. */
+        const typeLabel = this.interaction.tokenEntryLabels?.get(
+          linkedToken.source.entryId,
+        );
         entries.push(
           {
             kind: 'action',
             label: linkedToken.source.kind === 'template'
-              ? 'Open Source Character'
-              : 'Open Character Sheet',
+              ? `Open Source ${typeLabel ?? 'Journal Entry'}`
+              : typeLabel ? `Open ${typeLabel} Sheet` : 'Open Journal Entry',
             onSelect: () => this.interaction.onOpenLinkedToken?.(linkedToken),
           },
           {

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { useCallback, useMemo, useState } from 'react';
 import { describe, expect, it, vi, type Mock } from 'vitest';
 import type { SystemJournalEntry } from '../../../shared/journal';
-import type { CharacterSheetJournalApi } from '../../../shared/journalWindows';
+import type { DetachedEntryJournalApi } from '../../../shared/journalWindows';
 import type { ChatRollDefinition } from '../../../shared/chatRoll';
 import {
   applyDnd5eCharacterSpellMutations,
@@ -77,9 +77,9 @@ function renderPanel({
   slots = {},
 }: RenderPanelOptions) {
   let visibleEntries = initialEntries;
-  let changeListener: Parameters<CharacterSheetJournalApi['onChanged']>[0] | null = null;
+  let changeListener: Parameters<DetachedEntryJournalApi['onChanged']>[0] | null = null;
   let changeLevel: ((level: number) => void) | null = null;
-  const journalApi: CharacterSheetJournalApi = {
+  const journalApi: DetachedEntryJournalApi = {
     getEntry: vi.fn(async ({ entryId }) => {
       const entry = visibleEntries.find(({ id }) => id === entryId);
       return entry

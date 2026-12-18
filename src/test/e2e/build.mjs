@@ -155,7 +155,7 @@ async function buildRenderer() {
       outDir: path.join(root, `.vite/renderer/${RENDERER_NAME}`),
       rollupOptions: {
         input: {
-          detachedCharacter: path.join(root, 'detached-character.html'),
+          detachedEntry: path.join(root, 'detached-entry.html'),
           main: path.join(root, 'index.html'),
         },
       },
@@ -167,7 +167,7 @@ async function buildRenderer() {
 // emptyOutDir disabled, and concurrent writes there have no ordering guarantee.
 await buildMain();
 await buildPreload();
-await buildPreload('detachedCharacterPreload');
+await buildPreload('detachedEntryPreload');
 await buildDiceRollWorker();
 await buildRenderer();
 

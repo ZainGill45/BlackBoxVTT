@@ -33,10 +33,7 @@ import {
 } from '../../shared/journal';
 import type { NetworkApi } from '../../shared/network';
 import type { JournalWindowApi } from '../../shared/journalWindows';
-import {
-  createDefaultCampaignSystemState,
-  listJournalEntryTypeDefinitions,
-} from '../../systems/catalog';
+import { listJournalEntryTypeDefinitions } from '../../systems/catalog';
 import {
   hasSystemJournalEntryRenderer,
   hasDetachedSystemJournalEntryRenderer,
@@ -94,6 +91,7 @@ interface JournalEntryRowProps {
   onOpen: () => void;
   onRename: (name: string) => Promise<boolean>;
   reordering: boolean;
+  system: CampaignSystemState;
   tokenSource: boolean;
 }
 
@@ -107,6 +105,7 @@ function JournalEntryRow({
   onOpen,
   onRename,
   reordering,
+  system,
   tokenSource,
 }: JournalEntryRowProps) {
   return (
@@ -128,7 +127,7 @@ function JournalEntryRow({
         {entry.kind === 'note' ? (
           <FileText aria-hidden size="1.625rem" strokeWidth={1.4} />
         ) : (
-          <SystemJournalEntryIcon typeId={entry.typeId} />
+          <SystemJournalEntryIcon system={system} typeId={entry.typeId} />
         )}
       </Button>
       <InlineRename
@@ -173,7 +172,7 @@ export function JournalPanel({
   role = 'gm',
   system,
 }: JournalPanelProps = {}) {
-  if (!assetApi || !journalApi || !campaignId || !journalStore) {
+  if (!assetApi || !journalApi || !campaignId || !journalStore || !system) {
     return <JournalEmptyShell />;
   }
   return (
@@ -188,7 +187,7 @@ export function JournalPanel({
       networkApi={networkApi}
       onOpenLink={onOpenLink}
       role={role}
-      system={system ?? createDefaultCampaignSystemState()!}
+      system={system}
     />
   );
 }
@@ -533,9 +532,9 @@ function ConnectedJournalPanel({
   const openSystemEntry = async (entry: JournalEntrySummary) => {
     if (
       journalWindowApi &&
-      hasDetachedSystemJournalEntryRenderer(entry.typeId)
+      hasDetachedSystemJournalEntryRenderer(system, entry.typeId)
     ) {
-      const focused = await journalWindowApi.focusCharacter({
+      const focused = await journalWindowApi.focusEntry({
         campaignId,
         entryId: entry.id,
       });
@@ -555,7 +554,7 @@ function ConnectedJournalPanel({
       setError(result.error.message);
       return;
     }
-    if (result.value.kind !== 'system' || !hasSystemJournalEntryRenderer(result.value.typeId)) {
+    if (result.value.kind !== 'system' || !hasSystemJournalEntryRenderer(system, result.value.typeId)) {
       setError('This Journal entry does not have an available renderer.');
       return;
     }
@@ -564,12 +563,12 @@ function ConnectedJournalPanel({
 
   const openDetachedSystemEntry = async (entry: JournalEntrySummary) => {
     if (!journalWindowApi) return;
-    const geometry = measureDetachedSystemJournalEntry(entry.typeId);
+    const geometry = measureDetachedSystemJournalEntry(system, entry.typeId);
     if (!geometry) {
       setError('This Journal entry cannot be opened in a detached window.');
       return;
     }
-    const result = await journalWindowApi.openCharacter({
+    const result = await journalWindowApi.openEntry({
       campaignId,
       entryId: entry.id,
       geometry,
@@ -607,7 +606,7 @@ function ConnectedJournalPanel({
     if (
       journalWindowApi &&
       entry.capabilities.view &&
-      hasDetachedSystemJournalEntryRenderer(entry.typeId)
+      hasDetachedSystemJournalEntryRenderer(system, entry.typeId)
     ) {
       entries.push({
         kind: 'action',
@@ -709,7 +708,7 @@ function ConnectedJournalPanel({
     setExpanded((current) => ({ ...current, [result.value.groupId]: true }));
     if (result.value.kind === 'note') {
       setSelectedNote({ note: result.value, pageId: result.value.pages[0]?.id });
-    } else if (hasSystemJournalEntryRenderer(result.value.typeId)) {
+    } else if (hasSystemJournalEntryRenderer(system, result.value.typeId)) {
       setSelectedSystemEntry(result.value);
     }
   };
@@ -781,6 +780,7 @@ function ConnectedJournalPanel({
                       entry={entry}
                       key={`${entry.id}:${entry.revision}`}
                       reordering={reorderState?.activeId === entry.id}
+                      system={system}
                       tokenSource={Boolean(
                         entry.kind === 'system' &&
                         entry.capabilities.edit &&

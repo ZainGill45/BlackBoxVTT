@@ -3,13 +3,13 @@ import { journalIpcChannels } from '../shared/journal';
 import { assetIpcChannels } from '../shared/assets';
 import {
   journalWindowIpcChannels,
-  type DetachedCharacterApi,
+  type DetachedEntryApi,
 } from '../shared/journalWindows';
 import { networkIpcChannels } from '../shared/network';
 
-export function createDetachedCharacterApi(
+export function createDetachedEntryApi(
   ipc: Pick<IpcRenderer, 'invoke' | 'on' | 'removeListener' | 'send'>,
-): DetachedCharacterApi {
+): DetachedEntryApi {
   return {
     assets: {
       getPreview: (input) => ipc.invoke(assetIpcChannels.getPreview, input),
@@ -25,10 +25,10 @@ export function createDetachedCharacterApi(
     },
     host: {
       bootstrap: () =>
-        ipc.invoke(journalWindowIpcChannels.bootstrapCharacter) as ReturnType<
-          DetachedCharacterApi['host']['bootstrap']
+        ipc.invoke(journalWindowIpcChannels.bootstrapEntry) as ReturnType<
+          DetachedEntryApi['host']['bootstrap']
         >,
-      close: () => ipc.send(journalWindowIpcChannels.closeCharacter),
+      close: () => ipc.send(journalWindowIpcChannels.closeEntry),
       onCloseRequested: (listener) => {
         const handler = () => listener();
         ipc.on(journalWindowIpcChannels.closeRequested, handler);

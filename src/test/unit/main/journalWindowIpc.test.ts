@@ -13,9 +13,9 @@ describe('detached Journal window IPC', () => {
     bootstrap: ReturnType<typeof vi.fn>;
     closeCampaign: ReturnType<typeof vi.fn>;
     confirmClose: ReturnType<typeof vi.fn>;
-    focusCharacter: ReturnType<typeof vi.fn>;
+    focusEntry: ReturnType<typeof vi.fn>;
     markReady: ReturnType<typeof vi.fn>;
-    openCharacter: ReturnType<typeof vi.fn>;
+    openEntry: ReturnType<typeof vi.fn>;
     setTitle: ReturnType<typeof vi.fn>;
   };
 
@@ -27,9 +27,9 @@ describe('detached Journal window IPC', () => {
       bootstrap: vi.fn(async () => ({ ok: false })),
       closeCampaign: vi.fn(async () => undefined),
       confirmClose: vi.fn(),
-      focusCharacter: vi.fn(() => ({ ok: true, value: false })),
+      focusEntry: vi.fn(() => ({ ok: true, value: false })),
       markReady: vi.fn(),
-      openCharacter: vi.fn(async () => ({ ok: true, value: 'opened' })),
+      openEntry: vi.fn(async () => ({ ok: true, value: 'opened' })),
       setTitle: vi.fn(),
     };
     registerJournalWindowIpcHandlers(
@@ -58,10 +58,10 @@ describe('detached Journal window IPC', () => {
         rootFontSize: 16,
       },
     };
-    const open = handlers.get(journalWindowIpcChannels.openCharacter)!;
+    const open = handlers.get(journalWindowIpcChannels.openEntry)!;
 
     await open({ sender: allowedSender }, input);
-    expect(manager.openCharacter).toHaveBeenCalledWith(input);
+    expect(manager.openEntry).toHaveBeenCalledWith(input);
 
     expect(await open({ sender: {} }, input)).toMatchObject({
       error: { code: 'invalid_input' },
@@ -73,13 +73,13 @@ describe('detached Journal window IPC', () => {
         { ...input, geometry: { ...input.geometry, contentWidth: 0 } },
       ),
     ).toMatchObject({ error: { code: 'invalid_input' }, ok: false });
-    expect(manager.openCharacter).toHaveBeenCalledTimes(1);
+    expect(manager.openEntry).toHaveBeenCalledTimes(1);
   });
 
   it('binds bootstrap and lifecycle signals to their sender', async () => {
     const detachedSender = {};
 
-    await handlers.get(journalWindowIpcChannels.bootstrapCharacter)?.({
+    await handlers.get(journalWindowIpcChannels.bootstrapEntry)?.({
       sender: detachedSender,
     });
     listeners.get(journalWindowIpcChannels.ready)?.({ sender: detachedSender });
@@ -87,7 +87,7 @@ describe('detached Journal window IPC', () => {
       { sender: detachedSender },
       { title: 'Aria' },
     );
-    listeners.get(journalWindowIpcChannels.closeCharacter)?.({
+    listeners.get(journalWindowIpcChannels.closeEntry)?.({
       sender: detachedSender,
     });
 

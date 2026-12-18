@@ -1,6 +1,6 @@
 import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { DetachedCharacterContext } from './shared/journalWindows';
+import type { DetachedEntryContext } from './shared/journalWindows';
 import {
   DetachedSystemJournalEntry,
   hasDetachedSystemJournalEntryRenderer,
@@ -10,12 +10,12 @@ import './styles/global.css';
 import './styles/sceneTextFonts.css';
 
 const rootElement = document.querySelector<HTMLDivElement>('#root');
-const api = window.blackBoxDetachedCharacter;
+const api = window.blackBoxDetachedEntry;
 
-function DetachedCharacterApp({
+function DetachedEntryApp({
   context,
 }: {
-  context: DetachedCharacterContext;
+  context: DetachedEntryContext;
 }) {
   const [entry, setEntry] = useState(context.entry);
   const [closeRequestId, setCloseRequestId] = useState(0);
@@ -60,7 +60,10 @@ void api.host.bootstrap().then((result) => {
   if (
     !rootElement ||
     !result.ok ||
-    !hasDetachedSystemJournalEntryRenderer(result.value.entry.typeId)
+    !hasDetachedSystemJournalEntryRenderer(
+      result.value.system,
+      result.value.entry.typeId,
+    )
   ) {
     api.host.close();
     return;
@@ -71,7 +74,7 @@ void api.host.bootstrap().then((result) => {
   api.host.setTitle(result.value.entry.name);
   createRoot(rootElement).render(
     <StrictMode>
-      <DetachedCharacterApp context={result.value} />
+      <DetachedEntryApp context={result.value} />
     </StrictMode>,
   );
 });

@@ -89,6 +89,13 @@ function label(path: string): string {
   return relative(repositoryRoot, path).replaceAll('\\', '/');
 }
 
+/** The React half of the system contract, which only the renderer may load. */
+function isSystemRendererModule(name: string): boolean {
+  return /^src\/systems\/[^/]+\/renderer\//u.test(name) ||
+    name === 'src/systems/rendererRegistry.ts' ||
+    name === 'src/systems/rendererTypes.ts';
+}
+
 function importCycles(): string[][] {
   let nextIndex = 0;
   const stack: string[] = [];
@@ -172,8 +179,7 @@ describe('architecture boundaries', () => {
     const offenders: string[] = [];
     for (const file of systemFiles) {
       const sourceName = label(file);
-      const isRendererContribution = sourceName.includes('/renderer/') ||
-        sourceName === 'src/systems/rendererRegistry.ts';
+      const isRendererContribution = isSystemRendererModule(sourceName);
       const sourceSystem = sourceName.match(/^src\/systems\/([^/]+)\//)?.[1];
       for (const dependency of imports.get(file) ?? []) {
         const dependencyName = label(dependency);
@@ -200,7 +206,9 @@ describe('architecture boundaries', () => {
       .flatMap((file) =>
         (imports.get(file) ?? [])
           .filter((dependency) =>
-            /^src\/systems\/[^/]+\/definition\.ts$/u.test(label(dependency)),
+            /^src\/systems\/[^/]+\/(?:renderer\/)?definition\.ts$/u.test(
+              label(dependency),
+            ),
           )
           .map((dependency) => `${label(file)} -> ${label(dependency)}`),
       );
@@ -214,7 +222,8 @@ describe('architecture boundaries', () => {
       .flatMap((file) =>
         (imports.get(file) ?? [])
           .filter((dependency) =>
-            rendererRoots.some((root) => label(dependency).startsWith(root)),
+            rendererRoots.some((root) => label(dependency).startsWith(root)) ||
+            isSystemRendererModule(label(dependency)),
           )
           .map((dependency) => `${label(file)} -> ${label(dependency)}`),
       );
@@ -287,7 +296,7 @@ describe('architecture boundaries', () => {
   it('keeps preload bridge access at the app composition root', () => {
     const compositionRoots = new Set([
       'src/app/App.tsx',
-      'src/detachedCharacterRenderer.tsx',
+      'src/detachedEntryRenderer.tsx',
     ]);
     const offenders = files
       .filter((file) => readFileSync(file, 'utf8').includes('window.blackBox'))
@@ -341,8 +350,8 @@ describe('architecture boundaries', () => {
       'AssetApi',
       'CampaignApi',
       'CampaignNetworkSession',
-      'DetachedCharacterApi',
-      'DetachedCharacterHostApi',
+      'DetachedEntryApi',
+      'DetachedEntryHostApi',
       'JournalWindowApi',
       'NetworkApi',
       'SceneApi',

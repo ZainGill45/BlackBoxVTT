@@ -388,8 +388,8 @@ const journalApi: JournalApi = {
 
 const journalWindowApi: JournalWindowApi = {
   closeCampaign: async () => undefined,
-  focusCharacter: async () => ({ ok: true, value: false }),
-  openCharacter: async () => ({ ok: true, value: 'opened' }),
+  focusEntry: async () => ({ ok: true, value: false }),
+  openEntry: async () => ({ ok: true, value: 'opened' }),
 };
 
 export function installBlackBoxStub(): void {

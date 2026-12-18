@@ -7,8 +7,8 @@ export default defineConfig({
   build: {
     rollupOptions: {
       input: {
-        detachedCharacter: fileURLToPath(
-          new URL('./detached-character.html', import.meta.url),
+        detachedEntry: fileURLToPath(
+          new URL('./detached-entry.html', import.meta.url),
         ),
         main: fileURLToPath(new URL('./index.html', import.meta.url)),
       },

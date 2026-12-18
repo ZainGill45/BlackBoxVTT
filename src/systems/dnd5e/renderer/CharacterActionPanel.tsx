@@ -22,7 +22,7 @@ import { OrderedCollectionController } from '../../../components/ui/orderedColle
 import {
   CHAT_ROLL_SEND_TIMEOUT_MS,
 } from '../../../shared/chatRoll';
-import type { CharacterSheetNetworkApi } from '../../../shared/journalWindows';
+import type { DetachedEntryNetworkApi } from '../../../shared/journalWindows';
 import {
   compileDnd5eCharacterAction,
   dnd5eActionPurposeLabel,
@@ -80,7 +80,7 @@ interface CharacterActionPanelProps {
   canEdit: boolean;
   data: Dnd5eCharacterData;
   derived: Dnd5eDerivedCharacterValues;
-  networkApi?: CharacterSheetNetworkApi;
+  networkApi?: DetachedEntryNetworkApi;
   onChange: (mutation: Dnd5eCharacterActionMutation) => boolean;
   onCommit: (mutation: Dnd5eCharacterActionMutation) => Promise<boolean>;
   onError: (message: string) => void;
@@ -948,7 +948,7 @@ export function CharacterActionPanel({
     let timer = 0;
     try {
       const timeout = new Promise<
-        Awaited<ReturnType<CharacterSheetNetworkApi['sendChatRoll']>>
+        Awaited<ReturnType<DetachedEntryNetworkApi['sendChatRoll']>>
       >((resolve) => {
         timer = window.setTimeout(() => resolve({
           error: { code: 'timeout', message: 'The host did not acknowledge this roll.' },

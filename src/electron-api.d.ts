@@ -4,7 +4,7 @@ import type { CampaignApi } from './shared/campaigns';
 import type { NetworkApi } from './shared/network';
 import type { JournalApi } from './shared/journal';
 import type {
-  DetachedCharacterApi,
+  DetachedEntryApi,
   JournalWindowApi,
 } from './shared/journalWindows';
 import type { SceneApi } from './shared/scenes';
@@ -22,7 +22,7 @@ declare global {
       network: NetworkApi;
       scenes: SceneApi;
     };
-    blackBoxDetachedCharacter: DetachedCharacterApi;
+    blackBoxDetachedEntry: DetachedEntryApi;
   }
 }
 

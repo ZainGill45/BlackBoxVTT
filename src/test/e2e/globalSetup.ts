@@ -16,8 +16,8 @@ export default function globalSetup(): void {
     const requiredArtifacts = [
       '.vite/build/main.cjs',
       '.vite/build/preload.cjs',
-      '.vite/build/detachedCharacterPreload.cjs',
-      '.vite/renderer/main_window/detached-character.html',
+      '.vite/build/detachedEntryPreload.cjs',
+      '.vite/renderer/main_window/detached-entry.html',
       '.vite/renderer/main_window/index.html',
     ];
     const missing = requiredArtifacts.filter(

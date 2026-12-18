@@ -1,90 +1,93 @@
-import { FileUser, ScrollText } from 'lucide-react';
+import { File } from 'lucide-react';
 import { createElement } from 'react';
 import type { CampaignSystemState } from '../shared/gameSystems';
-import type { JournalApi, SystemJournalEntry } from '../shared/journal';
+import type { JournalWindowGeometry } from '../shared/journalWindows';
+import { getJournalEntryTypeDefinition } from './catalog';
+import { dnd5eRenderer } from './dnd5e/renderer/definition';
 import type {
-  CharacterSheetAssetApi,
-  CharacterSheetJournalApi,
-  CharacterSheetNetworkApi,
-  JournalWindowGeometry,
-} from '../shared/journalWindows';
-import type { NetworkApi } from '../shared/network';
-import type { AssetApi } from '../shared/assets';
-import {
-  DND5E_CHARACTER_ENTRY_TYPE_ID,
-  DND5E_SPELL_ENTRY_TYPE_ID,
-} from './dnd5e/definition';
-import {
-  CharacterSheetDetached,
-  CharacterSheetModal,
-  measureCharacterSheetModal,
-} from './dnd5e/renderer/CharacterSheetModal';
-import { SpellSheetModal } from './dnd5e/renderer/SpellSheetModal';
+  DetachedSystemJournalEntryRendererProps,
+  GameSystemRendererDefinition,
+  JournalEntryTypeRendererDefinition,
+  SystemJournalEntryRendererProps,
+} from './rendererTypes';
 
-export interface SystemJournalEntryRendererProps {
-  assetApi?: AssetApi;
-  campaignId: string;
-  entry: SystemJournalEntry;
-  journalApi: JournalApi;
-  networkApi?: NetworkApi;
-  onDismiss: () => void;
-  onUpdated: (entry: SystemJournalEntry) => void;
-  system: CampaignSystemState;
+export type {
+  DetachedSystemJournalEntryRendererProps,
+  SystemJournalEntryRendererProps,
+} from './rendererTypes';
+
+/** Every bundled system's renderer half, matched to the catalog by system id. */
+const SYSTEM_RENDERERS: readonly GameSystemRendererDefinition[] = [
+  dnd5eRenderer,
+];
+
+export function listGameSystemRendererDefinitions():
+  readonly GameSystemRendererDefinition[] {
+  return SYSTEM_RENDERERS;
 }
 
-export function hasSystemJournalEntryRenderer(typeId: string): boolean {
-  return typeId === DND5E_CHARACTER_ENTRY_TYPE_ID ||
-    typeId === DND5E_SPELL_ENTRY_TYPE_ID;
+/**
+ * The campaign system's renderer for one entry type, or null. A type the
+ * catalog does not offer this campaign never renders, even if some bundled
+ * system registered a component for it.
+ */
+export function getJournalEntryTypeRenderer(
+  system: CampaignSystemState,
+  typeId: string,
+): JournalEntryTypeRendererDefinition | null {
+  if (!getJournalEntryTypeDefinition(system, typeId)) return null;
+  const renderer = SYSTEM_RENDERERS.find(({ id }) => id === system.id);
+  return renderer && Object.hasOwn(renderer.journalEntryTypes, typeId)
+    ? renderer.journalEntryTypes[typeId]
+    : null;
 }
 
-export function SystemJournalEntryIcon({ typeId }: { typeId: string }) {
-  const props = {
-    'aria-hidden': true,
-    size: '1.625rem',
-    strokeWidth: 1.4,
-  } as const;
-  return typeId === DND5E_SPELL_ENTRY_TYPE_ID
-    ? createElement(ScrollText, props)
-    : createElement(FileUser, props);
+export function hasSystemJournalEntryRenderer(
+  system: CampaignSystemState,
+  typeId: string,
+): boolean {
+  return getJournalEntryTypeRenderer(system, typeId) !== null;
 }
 
-export function hasDetachedSystemJournalEntryRenderer(typeId: string): boolean {
-  return typeId === DND5E_CHARACTER_ENTRY_TYPE_ID;
+export function hasDetachedSystemJournalEntryRenderer(
+  system: CampaignSystemState,
+  typeId: string,
+): boolean {
+  return Boolean(getJournalEntryTypeRenderer(system, typeId)?.detached);
 }
 
 export function measureDetachedSystemJournalEntry(
+  system: CampaignSystemState,
   typeId: string,
 ): JournalWindowGeometry | null {
-  return typeId === DND5E_CHARACTER_ENTRY_TYPE_ID
-    ? measureCharacterSheetModal()
-    : null;
+  return getJournalEntryTypeRenderer(system, typeId)?.detached?.measure() ??
+    null;
+}
+
+export function SystemJournalEntryIcon({
+  system,
+  typeId,
+}: {
+  system: CampaignSystemState;
+  typeId: string;
+}) {
+  return createElement(
+    getJournalEntryTypeRenderer(system, typeId)?.Icon ?? File,
+    { 'aria-hidden': true, size: '1.625rem', strokeWidth: 1.4 },
+  );
 }
 
 export function SystemJournalEntryModal(props: SystemJournalEntryRendererProps) {
-  if (props.entry.typeId === DND5E_CHARACTER_ENTRY_TYPE_ID) {
-    return createElement(CharacterSheetModal, props);
-  }
-  return props.entry.typeId === DND5E_SPELL_ENTRY_TYPE_ID
-    ? createElement(SpellSheetModal, props)
-    : null;
-}
-
-export interface DetachedSystemJournalEntryRendererProps {
-  assetApi?: CharacterSheetAssetApi;
-  campaignId: string;
-  closeRequestId: number;
-  entry: SystemJournalEntry;
-  journalApi: CharacterSheetJournalApi;
-  networkApi?: CharacterSheetNetworkApi;
-  onDismiss: () => void;
-  onUpdated: (entry: SystemJournalEntry) => void;
-  system: CampaignSystemState;
+  const renderer = getJournalEntryTypeRenderer(props.system, props.entry.typeId);
+  return renderer ? createElement(renderer.Sheet, props) : null;
 }
 
 export function DetachedSystemJournalEntry(
   props: DetachedSystemJournalEntryRendererProps,
 ) {
-  return props.entry.typeId === DND5E_CHARACTER_ENTRY_TYPE_ID
-    ? createElement(CharacterSheetDetached, props)
-    : null;
+  const detached = getJournalEntryTypeRenderer(
+    props.system,
+    props.entry.typeId,
+  )?.detached;
+  return detached ? createElement(detached.Sheet, props) : null;
 }

@@ -8,12 +8,12 @@ import type { Result } from './result';
 import type { AssetApi } from './assets';
 
 export const journalWindowIpcChannels = {
-  bootstrapCharacter: 'journal-window:bootstrap-character',
+  bootstrapEntry: 'journal-window:bootstrap-entry',
   closeCampaign: 'journal-window:close-campaign',
-  closeCharacter: 'journal-window:close-character',
+  closeEntry: 'journal-window:close-entry',
   closeRequested: 'journal-window:close-requested',
-  focusCharacter: 'journal-window:focus-character',
-  openCharacter: 'journal-window:open-character',
+  focusEntry: 'journal-window:focus-entry',
+  openEntry: 'journal-window:open-entry',
   ready: 'journal-window:ready',
   setTitle: 'journal-window:set-title',
 } as const;
@@ -48,14 +48,19 @@ export interface JournalWindowError {
 
 export type JournalWindowResult<T> = Result<T, JournalWindowError>;
 
-export interface DetachedCharacterContext {
+export interface DetachedEntryContext {
   campaignId: string;
   entry: SystemJournalEntry;
   geometry: JournalWindowGeometry;
   system: CampaignSystemState;
 }
 
-export type CharacterSheetJournalApi = Pick<
+/*
+ * The capabilities a detached Journal entry window bridges. A system sheet that
+ * can detach accepts these narrower APIs so one component serves both the
+ * in-window modal and its own window.
+ */
+export type DetachedEntryJournalApi = Pick<
   JournalApi,
   | 'getEntry'
   | 'list'
@@ -65,37 +70,37 @@ export type CharacterSheetJournalApi = Pick<
   | 'updateEntryData'
 >;
 
-export type CharacterSheetAssetApi = Pick<
+export type DetachedEntryAssetApi = Pick<
   AssetApi,
   'getPreview' | 'list' | 'onChanged' | 'releasePreview'
 >;
 
-export type CharacterSheetNetworkApi = Pick<
+export type DetachedEntryNetworkApi = Pick<
   NetworkApi,
   'sendChatMessage' | 'sendChatRoll'
 >;
 
 export interface JournalWindowApi {
   closeCampaign(input: CloseJournalWindowsInput): Promise<void>;
-  focusCharacter(
+  focusEntry(
     input: JournalWindowEntryInput,
   ): Promise<JournalWindowResult<boolean>>;
-  openCharacter(
+  openEntry(
     input: OpenJournalWindowInput,
   ): Promise<JournalWindowResult<'focused' | 'opened'>>;
 }
 
-export interface DetachedCharacterHostApi {
-  bootstrap(): Promise<JournalWindowResult<DetachedCharacterContext>>;
+export interface DetachedEntryHostApi {
+  bootstrap(): Promise<JournalWindowResult<DetachedEntryContext>>;
   close(): void;
   onCloseRequested(listener: () => void): () => void;
   ready(): void;
   setTitle(title: string): void;
 }
 
-export interface DetachedCharacterApi {
-  assets: CharacterSheetAssetApi;
-  host: DetachedCharacterHostApi;
-  journal: CharacterSheetJournalApi;
-  network: CharacterSheetNetworkApi;
+export interface DetachedEntryApi {
+  assets: DetachedEntryAssetApi;
+  host: DetachedEntryHostApi;
+  journal: DetachedEntryJournalApi;
+  network: DetachedEntryNetworkApi;
 }

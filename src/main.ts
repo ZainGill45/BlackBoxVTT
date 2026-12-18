@@ -403,7 +403,7 @@ app.whenReady().then(async () => {
       if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
         return window.loadURL(
           new URL(
-            'detached-character.html',
+            'detached-entry.html',
             MAIN_WINDOW_VITE_DEV_SERVER_URL,
           ).toString(),
         );
@@ -411,12 +411,12 @@ app.whenReady().then(async () => {
       return window.loadFile(
         path.join(
           __dirname,
-          `../renderer/${MAIN_WINDOW_VITE_NAME}/detached-character.html`,
+          `../renderer/${MAIN_WINDOW_VITE_NAME}/detached-entry.html`,
         ),
       );
     },
     networkManager,
-    preloadPath: path.join(__dirname, 'detachedCharacterPreload.cjs'),
+    preloadPath: path.join(__dirname, 'detachedEntryPreload.cjs'),
   });
   journalManager.on('local-changed', (event: {
     campaignId: string;

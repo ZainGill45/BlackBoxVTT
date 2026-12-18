@@ -9,15 +9,15 @@ export function createJournalWindowApi(invoke: IpcInvoke): JournalWindowApi {
   return {
     closeCampaign: (input) =>
       invoke(journalWindowIpcChannels.closeCampaign, input) as Promise<void>,
-    focusCharacter: (input) =>
+    focusEntry: (input) =>
       invoke(
-        journalWindowIpcChannels.focusCharacter,
+        journalWindowIpcChannels.focusEntry,
         input,
-      ) as ReturnType<JournalWindowApi['focusCharacter']>,
-    openCharacter: (input) =>
+      ) as ReturnType<JournalWindowApi['focusEntry']>,
+    openEntry: (input) =>
       invoke(
-        journalWindowIpcChannels.openCharacter,
+        journalWindowIpcChannels.openEntry,
         input,
-      ) as ReturnType<JournalWindowApi['openCharacter']>,
+      ) as ReturnType<JournalWindowApi['openEntry']>,
   };
 }

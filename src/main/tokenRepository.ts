@@ -430,7 +430,11 @@ export class TokenRepository {
       if (JSON.stringify(existing.source) !== JSON.stringify(candidate.source)) {
         return failure(
           'invalid_input',
-          'A token reference can be changed only from Character settings.',
+          `A token reference can be changed only from ${this.typeLabel(
+            existing.source.kind === 'template'
+              ? this.readSnapshot(existing.source.instanceId)?.typeId
+              : this.readRootUnchecked(existing.source.entryId)?.typeId,
+          )} settings.`,
         );
       }
       if (!this.canManipulate(actor, existing.source)) {
@@ -530,7 +534,7 @@ export class TokenRepository {
       if (!data) {
         return failure(
           'invalid_input',
-          'The Character health formula could not be rolled.',
+          `The ${this.typeLabel(root.typeId)} health formula could not be rolled.`,
         );
       }
       snapshotSource = {
@@ -554,7 +558,10 @@ export class TokenRepository {
     };
     const definition = this.snapshotDefaultToken(snapshot);
     if (!definition) {
-      return failure('storage_error', 'The Character cannot be copied into a Template token.');
+      return failure(
+        'storage_error',
+        `The ${this.typeLabel(snapshot.typeId)} cannot be copied into a Template token.`,
+      );
     }
     return {
       ok: true,
@@ -1162,6 +1169,14 @@ export class TokenRepository {
       typeId: row.type_id,
       updatedAt: row.updated_at,
     };
+  }
+
+  /** The system's name for a record type, for messages about a token's source. */
+  private typeLabel(typeId: string | undefined): string {
+    return (
+      typeId &&
+      getJournalEntryTypeDefinition(this.database.readSystem(), typeId)?.label
+    ) || 'Journal entry';
   }
 
   private snapshotDefaultToken(

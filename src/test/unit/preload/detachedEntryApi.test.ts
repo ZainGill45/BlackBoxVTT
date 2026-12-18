@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createDetachedCharacterApi } from '../../../preload/detachedCharacterApi';
+import { createDetachedEntryApi } from '../../../preload/detachedEntryApi';
 import { assetIpcChannels } from '../../../shared/assets';
 import { journalIpcChannels } from '../../../shared/journal';
 import { journalWindowIpcChannels } from '../../../shared/journalWindows';
 import { networkIpcChannels } from '../../../shared/network';
 
-describe('createDetachedCharacterApi', () => {
+describe('createDetachedEntryApi', () => {
   it('exposes only the Character sheet capabilities', async () => {
     const listeners = new Map<string, (...args: unknown[]) => void>();
     const ipc = {
@@ -16,7 +16,7 @@ describe('createDetachedCharacterApi', () => {
       removeListener: vi.fn(),
       send: vi.fn(),
     };
-    const api = createDetachedCharacterApi(ipc as never);
+    const api = createDetachedEntryApi(ipc as never);
 
     await api.assets.getPreview({
       assetId: 'asset',
@@ -82,7 +82,7 @@ describe('createDetachedCharacterApi', () => {
       assetIpcChannels.getPreview,
       assetIpcChannels.list,
       assetIpcChannels.releasePreview,
-      journalWindowIpcChannels.bootstrapCharacter,
+      journalWindowIpcChannels.bootstrapEntry,
       journalIpcChannels.getEntry,
       journalIpcChannels.list,
       journalIpcChannels.renameEntry,
@@ -95,7 +95,7 @@ describe('createDetachedCharacterApi', () => {
     ).toEqual([
       journalWindowIpcChannels.ready,
       journalWindowIpcChannels.setTitle,
-      journalWindowIpcChannels.closeCharacter,
+      journalWindowIpcChannels.closeEntry,
     ]);
   });
 
@@ -106,7 +106,7 @@ describe('createDetachedCharacterApi', () => {
       removeListener: vi.fn(),
       send: vi.fn(),
     };
-    const api = createDetachedCharacterApi(ipc as never);
+    const api = createDetachedEntryApi(ipc as never);
     const removeAssetsChanged = api.assets.onChanged(vi.fn());
     const removeClose = api.host.onCloseRequested(vi.fn());
     const removeChanged = api.journal.onChanged(vi.fn());

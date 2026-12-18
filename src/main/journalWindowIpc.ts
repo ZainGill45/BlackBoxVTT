@@ -43,27 +43,27 @@ export function registerJournalWindowIpcHandlers(
   isMainSender: (sender: WebContents) => boolean,
 ) {
   const handledChannels = [
-    journalWindowIpcChannels.bootstrapCharacter,
+    journalWindowIpcChannels.bootstrapEntry,
     journalWindowIpcChannels.closeCampaign,
-    journalWindowIpcChannels.focusCharacter,
-    journalWindowIpcChannels.openCharacter,
+    journalWindowIpcChannels.focusEntry,
+    journalWindowIpcChannels.openEntry,
   ];
   for (const channel of handledChannels) ipc.removeHandler(channel);
 
   ipc.handle(
-    journalWindowIpcChannels.openCharacter,
+    journalWindowIpcChannels.openEntry,
     (event: IpcMainInvokeEvent, input: unknown) => {
       if (!isMainSender(event.sender)) return invalid();
       const parsed = open.safeParse(input);
-      return parsed.success ? manager.openCharacter(parsed.data) : invalid();
+      return parsed.success ? manager.openEntry(parsed.data) : invalid();
     },
   );
   ipc.handle(
-    journalWindowIpcChannels.focusCharacter,
+    journalWindowIpcChannels.focusEntry,
     (event: IpcMainInvokeEvent, input: unknown) => {
       if (!isMainSender(event.sender)) return invalid();
       const parsed = entry.safeParse(input);
-      return parsed.success ? manager.focusCharacter(parsed.data) : invalid();
+      return parsed.success ? manager.focusEntry(parsed.data) : invalid();
     },
   );
   ipc.handle(
@@ -75,7 +75,7 @@ export function registerJournalWindowIpcHandlers(
     },
   );
   ipc.handle(
-    journalWindowIpcChannels.bootstrapCharacter,
+    journalWindowIpcChannels.bootstrapEntry,
     (event: IpcMainInvokeEvent) => manager.bootstrap(event.sender),
   );
 
@@ -86,13 +86,13 @@ export function registerJournalWindowIpcHandlers(
     if (parsed.success) manager.setTitle(event.sender, parsed.data.title);
   };
   ipc.on(journalWindowIpcChannels.ready, handleReady);
-  ipc.on(journalWindowIpcChannels.closeCharacter, handleClose);
+  ipc.on(journalWindowIpcChannels.closeEntry, handleClose);
   ipc.on(journalWindowIpcChannels.setTitle, handleTitle);
 
   return () => {
     for (const channel of handledChannels) ipc.removeHandler(channel);
     ipc.removeListener(journalWindowIpcChannels.ready, handleReady);
-    ipc.removeListener(journalWindowIpcChannels.closeCharacter, handleClose);
+    ipc.removeListener(journalWindowIpcChannels.closeEntry, handleClose);
     ipc.removeListener(journalWindowIpcChannels.setTitle, handleTitle);
   };
 }

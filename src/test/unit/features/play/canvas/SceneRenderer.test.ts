@@ -2447,6 +2447,72 @@ describe('SceneRenderer', () => {
     expect(onPreviewStart).not.toHaveBeenCalled();
   });
 
+  it('names token sheet actions with the entry type label the system supplies', () => {
+    const entryId = '33333333-3333-4333-8333-333333333333';
+    const tokenId = '44444444-4444-4444-8444-444444444444';
+    const openAction = (
+      source:
+        | { entryId: string; kind: 'linked' }
+        | { entryId: string; instanceId: string; kind: 'template' },
+      tokenEntryLabels?: ReadonlyMap<string, string>,
+    ) => {
+      renderer.setScene(
+        scene({
+          images: {
+            gm: [],
+            map: [],
+            token: [{
+              ...placement,
+              height: 100,
+              id: tokenId,
+              rotation: 0,
+              size: { height: 1, kind: 'default', width: 1 },
+              source,
+              width: 100,
+              x: 960,
+              y: 540,
+            }],
+          },
+        }),
+        null,
+      );
+      renderer.setInteraction({
+        activeLayer: 'token',
+        canEditImages: true,
+        editable: true,
+        editableTokenEntryIds: new Set([entryId]),
+        onCommit: async () => null,
+        tokenEntryLabels,
+      });
+      element.dispatchEvent(
+        new MouseEvent('contextmenu', {
+          bubbles: true,
+          cancelable: true,
+          clientX: 400,
+          clientY: 300,
+        }),
+      );
+      const label = document.querySelector<HTMLButtonElement>(
+        '[role="menuitem"]',
+      )?.textContent;
+      (renderer as unknown as { closeContextMenu(): void }).closeContextMenu();
+      return label;
+    };
+    const linked = { entryId, kind: 'linked' as const };
+    const template = {
+      entryId,
+      instanceId: '55555555-5555-4555-8555-555555555555',
+      kind: 'template' as const,
+    };
+    const labels = new Map([[entryId, 'Starship']]);
+
+    expect(openAction(linked, labels)).toBe('Open Starship Sheet');
+    expect(openAction(template, labels)).toBe('Open Source Starship');
+    /* A source the Journal does not show has no type to name. */
+    expect(openAction(linked)).toBe('Open Journal Entry');
+    expect(openAction(template)).toBe('Open Source Journal Entry');
+  });
+
   it('shows ping actions across the scene and groups them before Duplicate', () => {
     const tokenId = '44444444-4444-4444-8444-444444444444';
     renderer.setScene(

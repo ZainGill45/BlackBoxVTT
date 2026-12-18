@@ -51,9 +51,9 @@ import {
   type SystemJournalEntry,
 } from '../../../shared/journal';
 import type {
-  CharacterSheetAssetApi,
-  CharacterSheetJournalApi,
-  CharacterSheetNetworkApi,
+  DetachedEntryAssetApi,
+  DetachedEntryJournalApi,
+  DetachedEntryNetworkApi,
   JournalWindowGeometry,
 } from '../../../shared/journalWindows';
 import { useAssetPreviewUrl } from '../../../components/ui/useAssetPreviewUrl';
@@ -123,11 +123,11 @@ import styles from './CharacterSheetModal.module.css';
 type CharacterSheetTab = 'home' | 'settings' | 'spells';
 
 export interface CharacterSheetProps {
-  assetApi?: CharacterSheetAssetApi;
+  assetApi?: DetachedEntryAssetApi;
   campaignId: string;
   entry: SystemJournalEntry;
-  journalApi: CharacterSheetJournalApi;
-  networkApi?: CharacterSheetNetworkApi;
+  journalApi: DetachedEntryJournalApi;
+  networkApi?: DetachedEntryNetworkApi;
   onDismiss: () => void;
   onUpdated: (entry: SystemJournalEntry) => void;
   system: CampaignSystemState;
@@ -1734,7 +1734,7 @@ function CharacterSheetEditor({
     let timer = 0;
     try {
       const timeout = new Promise<
-        Awaited<ReturnType<CharacterSheetNetworkApi['sendChatRoll']>>
+        Awaited<ReturnType<DetachedEntryNetworkApi['sendChatRoll']>>
       >((resolve) => {
         timer = window.setTimeout(() => resolve({
           error: { code: 'timeout', message: 'The host did not acknowledge this roll.' },
@@ -1910,7 +1910,7 @@ function CharacterSheetEditor({
     let timer = 0;
     try {
       const timeout = new Promise<
-        Awaited<ReturnType<CharacterSheetNetworkApi['sendChatMessage']>>
+        Awaited<ReturnType<DetachedEntryNetworkApi['sendChatMessage']>>
       >((resolve) => {
         timer = window.setTimeout(() => resolve({
           error: { code: 'timeout', message: 'The host did not acknowledge this message.' },

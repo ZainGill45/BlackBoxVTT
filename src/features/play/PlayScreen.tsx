@@ -200,6 +200,19 @@ export function PlayScreen({
     ),
     [journalStore.manifest, session.system],
   );
+  const tokenEntryLabels = useMemo(
+    () => new Map(
+      (journalStore.manifest?.entries ?? []).flatMap((entry) => {
+        if (entry.kind !== 'system') return [];
+        const definition = getJournalEntryTypeDefinition(
+          session.system,
+          entry.typeId,
+        );
+        return definition?.token ? [[entry.id, definition.label] as const] : [];
+      }),
+    ),
+    [journalStore.manifest, session.system],
+  );
   const sceneImageIds = useMemo(
     () =>
       scenes.scenes
@@ -379,6 +392,7 @@ export function PlayScreen({
         createRenderer={preload?.createRenderer ?? undefined}
         editableTokenEntryIds={editableTokenEntryIds}
         inspectableTokenEntryIds={inspectableTokenEntryIds}
+        tokenEntryLabels={tokenEntryLabels}
         networkApi={networkApi}
         networkUpdateRate={serverSettings.transformPreviewRate}
         onPrepared={onPrepared}

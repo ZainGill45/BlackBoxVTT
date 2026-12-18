@@ -356,7 +356,7 @@ export class NetworkManager extends EventEmitter {
     if (resolved.ok) {
       // TCP broadcasts intentionally exclude their sender. The Chat composer
       // can merge its acknowledgement itself, but other senders such as a
-      // Character sheet do not own Chat state, so surface the authoritative
+      // system sheet do not own Chat state, so surface the authoritative
       // message through the normal local event stream as well. Consumers
       // merge by message ID.
       this.emit('chat-event', {

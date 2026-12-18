@@ -12,7 +12,7 @@ import {
 } from './externalNavigation';
 import {
   journalWindowIpcChannels,
-  type DetachedCharacterContext,
+  type DetachedEntryContext,
   type JournalWindowEntryInput,
   type JournalWindowGeometry,
   type JournalWindowResult,
@@ -24,7 +24,7 @@ import type { NetworkManager } from './network/networkManager';
 const DETACHED_CLOSE_TIMEOUT_MS = 5_000;
 const DETACHED_LOAD_TIMEOUT_MS = 10_000;
 
-interface DetachedCharacterWindow {
+interface DetachedEntryWindow {
   allowClose: boolean;
   campaignId: string;
   closeRequested: boolean;
@@ -75,8 +75,8 @@ export class JournalWindowManager {
   private readonly loadWindow: JournalWindowManagerOptions['loadWindow'];
   private readonly networkManager: NetworkManager;
   private readonly preloadPath: string;
-  private readonly windows = new Map<string, DetachedCharacterWindow>();
-  private readonly windowsByContents = new Map<number, DetachedCharacterWindow>();
+  private readonly windows = new Map<string, DetachedEntryWindow>();
+  private readonly windowsByContents = new Map<number, DetachedEntryWindow>();
 
   constructor({
     createWindow = (options) => new BrowserWindow(options),
@@ -101,7 +101,7 @@ export class JournalWindowManager {
     this.preloadPath = preloadPath;
   }
 
-  async openCharacter(
+  async openEntry(
     input: OpenJournalWindowInput,
   ): Promise<JournalWindowResult<'focused' | 'opened'>> {
     const key = keyFor(input.campaignId, input.entryId);
@@ -204,7 +204,7 @@ export class JournalWindowManager {
     const closed = new Promise<void>((resolve) => {
       resolveClosed = resolve;
     });
-    const record: DetachedCharacterWindow = {
+    const record: DetachedEntryWindow = {
       allowClose: false,
       campaignId: input.campaignId,
       closeRequested: false,
@@ -249,7 +249,7 @@ export class JournalWindowManager {
     return { ok: true, value: 'opened' };
   }
 
-  focusCharacter(input: JournalWindowEntryInput): JournalWindowResult<boolean> {
+  focusEntry(input: JournalWindowEntryInput): JournalWindowResult<boolean> {
     if (!this.networkManager.getActiveCampaignSystem(input.campaignId)) {
       return failure('unavailable', 'The campaign is no longer active.');
     }
@@ -263,7 +263,7 @@ export class JournalWindowManager {
 
   async bootstrap(
     sender: WebContents,
-  ): Promise<JournalWindowResult<DetachedCharacterContext>> {
+  ): Promise<JournalWindowResult<DetachedEntryContext>> {
     const record = this.windowsByContents.get(sender.id);
     if (!record || sender !== record.window.webContents) {
       return failure('permission_denied', 'This detached window is not authorized.');
@@ -289,7 +289,7 @@ export class JournalWindowManager {
       );
     }
     if (result.value.kind !== 'system' || !result.value.capabilities.view) {
-      return failure('permission_denied', 'This Character is not available.');
+      return failure('permission_denied', 'This Journal entry is not available.');
     }
     return {
       ok: true,
@@ -353,7 +353,7 @@ export class JournalWindowManager {
     );
   }
 
-  private focusRecord(record: DetachedCharacterWindow): void {
+  private focusRecord(record: DetachedEntryWindow): void {
     if (record.window.isDestroyed()) return;
     if (!record.ready) {
       record.focusWhenReady = true;
@@ -364,7 +364,7 @@ export class JournalWindowManager {
     record.window.focus();
   }
 
-  private requestClose(record: DetachedCharacterWindow): Promise<void> {
+  private requestClose(record: DetachedEntryWindow): Promise<void> {
     if (record.window.isDestroyed()) return record.closed;
     if (!record.closeRequested) {
       record.closeRequested = true;
@@ -379,7 +379,7 @@ export class JournalWindowManager {
     return record.closed;
   }
 
-  private finishClose(record: DetachedCharacterWindow): void {
+  private finishClose(record: DetachedEntryWindow): void {
     record.allowClose = true;
     if (record.closeTimer) {
       clearTimeout(record.closeTimer);
@@ -388,13 +388,13 @@ export class JournalWindowManager {
     if (!record.window.isDestroyed()) record.window.close();
   }
 
-  private forceClose(record: DetachedCharacterWindow): void {
+  private forceClose(record: DetachedEntryWindow): void {
     record.allowClose = true;
     if (!record.window.isDestroyed()) record.window.destroy();
     else this.release(record);
   }
 
-  private release(record: DetachedCharacterWindow): void {
+  private release(record: DetachedEntryWindow): void {
     if (record.closeTimer) clearTimeout(record.closeTimer);
     if (record.loadTimer) clearTimeout(record.loadTimer);
     this.windows.delete(keyFor(record.campaignId, record.entryId));

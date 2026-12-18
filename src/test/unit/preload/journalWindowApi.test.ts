@@ -11,8 +11,8 @@ describe('createJournalWindowApi', () => {
       entryId: '22222222-2222-4222-8222-222222222222',
     };
 
-    await api.focusCharacter(entry);
-    await api.openCharacter({
+    await api.focusEntry(entry);
+    await api.openEntry({
       ...entry,
       geometry: {
         contentHeight: 900,
@@ -24,14 +24,14 @@ describe('createJournalWindowApi', () => {
 
     expect(Object.keys(api)).toEqual([
       'closeCampaign',
-      'focusCharacter',
-      'openCharacter',
+      'focusEntry',
+      'openEntry',
     ]);
     expect(
       (invoke.mock.calls as unknown[][]).map(([channel]) => channel),
     ).toEqual([
-      journalWindowIpcChannels.focusCharacter,
-      journalWindowIpcChannels.openCharacter,
+      journalWindowIpcChannels.focusEntry,
+      journalWindowIpcChannels.openEntry,
       journalWindowIpcChannels.closeCampaign,
     ]);
   });

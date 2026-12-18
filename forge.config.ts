@@ -35,7 +35,7 @@ const config: ForgeConfig = {
           target: 'preload',
         },
         {
-          entry: 'src/detachedCharacterPreload.ts',
+          entry: 'src/detachedEntryPreload.ts',
           config: 'vite.preload.config.mts',
           target: 'preload',
         },

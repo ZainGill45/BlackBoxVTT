@@ -150,7 +150,7 @@ describe('JournalWindowManager', () => {
       networkManager: {
         getActiveCampaignSystem: vi.fn(() => system),
       } as unknown as NetworkManager,
-      preloadPath: 'detachedCharacterPreload.cjs',
+      preloadPath: 'detachedEntryPreload.cjs',
     });
   });
 
@@ -165,13 +165,13 @@ describe('JournalWindowManager', () => {
       },
     };
 
-    await expect(manager.openCharacter(input)).resolves.toEqual({
+    await expect(manager.openEntry(input)).resolves.toEqual({
       ok: true,
       value: 'opened',
     });
     manager.markReady(created[0].webContents as never);
     created[0].minimized = true;
-    await expect(manager.openCharacter(input)).resolves.toEqual({
+    await expect(manager.openEntry(input)).resolves.toEqual({
       ok: true,
       value: 'focused',
     });
@@ -201,7 +201,7 @@ describe('JournalWindowManager', () => {
   });
 
   it('caps only the height so the native frame stays above the taskbar', async () => {
-    await manager.openCharacter({
+    await manager.openEntry({
       campaignId,
       entryId,
       geometry: {
@@ -233,7 +233,7 @@ describe('JournalWindowManager', () => {
   });
 
   it('bootstraps from authoritative state and waits for the renderer close handshake', async () => {
-    await manager.openCharacter({
+    await manager.openEntry({
       campaignId,
       entryId,
       geometry: {

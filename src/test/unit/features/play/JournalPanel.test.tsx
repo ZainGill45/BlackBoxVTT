@@ -8,7 +8,8 @@ import { useJournal } from '../../../../features/play/journal/useJournal';
 /**
  * The journal lives above the sidebar in the real screen, so the panel is
  * exercised through the same store the play screen builds for it rather than
- * against a hand-made one.
+ * against a hand-made one. Campaigns default to the bundled system, as a newly
+ * created one does.
  */
 function JournalPanelHarness(
   props: NonNullable<ComponentProps<typeof JournalPanel>>,
@@ -16,6 +17,7 @@ function JournalPanelHarness(
   return (
     <JournalPanel
       {...props}
+      system={props.system ?? createDefaultCampaignSystemState()!}
       journalStore={useJournal(
         props.journalApi,
         props.campaignId ?? '',
@@ -3822,10 +3824,10 @@ describe('JournalPanel', () => {
 
   it('opens viewable Characters detached and focuses that window on normal open', async () => {
     const user = userEvent.setup();
-    const focusCharacter = vi.fn<JournalWindowApi['focusCharacter']>(
+    const focusEntry = vi.fn<JournalWindowApi['focusEntry']>(
       async () => ({ ok: true, value: true }),
     );
-    const openCharacter = vi.fn<JournalWindowApi['openCharacter']>(
+    const openEntry = vi.fn<JournalWindowApi['openEntry']>(
       async () => ({ ok: true, value: 'opened' }),
     );
     render(
@@ -3840,8 +3842,8 @@ describe('JournalPanel', () => {
         })}
         journalWindowApi={{
           closeCampaign: async () => undefined,
-          focusCharacter,
-          openCharacter,
+          focusEntry,
+          openEntry,
         }}
         role="player"
       />,
@@ -3855,7 +3857,7 @@ describe('JournalPanel', () => {
     ).toEqual(['Open Detached', 'Edit Permissions']);
     await user.click(screen.getByRole('menuitem', { name: 'Open Detached' }));
 
-    expect(openCharacter).toHaveBeenCalledWith({
+    expect(openEntry).toHaveBeenCalledWith({
       campaignId,
       entryId: character.id,
       geometry: expect.objectContaining({
@@ -3865,7 +3867,7 @@ describe('JournalPanel', () => {
       }),
     });
     await user.click(row);
-    expect(focusCharacter).toHaveBeenCalledWith({
+    expect(focusEntry).toHaveBeenCalledWith({
       campaignId,
       entryId: character.id,
     });
@@ -3884,7 +3886,7 @@ describe('JournalPanel', () => {
 
   it('falls back to the Character modal when no detached window exists', async () => {
     const user = userEvent.setup();
-    const focusCharacter = vi.fn<JournalWindowApi['focusCharacter']>(
+    const focusEntry = vi.fn<JournalWindowApi['focusEntry']>(
       async () => ({ ok: true, value: false }),
     );
     render(
@@ -3900,8 +3902,8 @@ describe('JournalPanel', () => {
         })}
         journalWindowApi={{
           closeCampaign: async () => undefined,
-          focusCharacter,
-          openCharacter: async () => ({ ok: true, value: 'opened' }),
+          focusEntry,
+          openEntry: async () => ({ ok: true, value: 'opened' }),
         }}
         role="gm"
       />,
@@ -3912,7 +3914,7 @@ describe('JournalPanel', () => {
       await screen.findByRole('button', { name: 'Open New Character' }),
     );
 
-    expect(focusCharacter).toHaveBeenCalledOnce();
+    expect(focusEntry).toHaveBeenCalledOnce();
     expect(
       screen.getByRole('dialog', { name: 'New Character character sheet' }),
     ).toBeVisible();

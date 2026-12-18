@@ -23,8 +23,8 @@ import { SearchInput } from '../../../components/ui/SearchInput';
 import type { ChatRollDefinition } from '../../../shared/chatRoll';
 import type { SystemJournalEntry, SystemJournalEntrySummary } from '../../../shared/journal';
 import type {
-  CharacterSheetJournalApi,
-  CharacterSheetNetworkApi,
+  DetachedEntryJournalApi,
+  DetachedEntryNetworkApi,
 } from '../../../shared/journalWindows';
 import {
   DND5E_SPELL_SLOT_LEVELS,
@@ -73,8 +73,8 @@ interface CharacterSpellPanelProps {
   characterEntryId: string;
   data: Dnd5eCharacterData;
   derived: Dnd5eDerivedCharacterValues;
-  journalApi: CharacterSheetJournalApi;
-  networkApi?: CharacterSheetNetworkApi;
+  journalApi: DetachedEntryJournalApi;
+  networkApi?: DetachedEntryNetworkApi;
   onConsumeSpellSlot: (
     level: Dnd5eSpellSlotLevel,
     compile: (
@@ -93,7 +93,7 @@ interface CharacterSpellPanelProps {
   }) => void;
   onRefundSpellSlot: (level: Dnd5eSpellSlotLevel) => Promise<boolean>;
   onSendRoll: (key: string, definition: Parameters<
-    CharacterSheetNetworkApi['sendChatRoll']
+    DetachedEntryNetworkApi['sendChatRoll']
   >[0]['definition']) => Promise<boolean>;
 }
 
@@ -236,7 +236,7 @@ function modeFromValue(value: string): Dnd5eSpellCastMode {
 async function loadEntries(
   campaignId: string,
   summaries: readonly SystemJournalEntrySummary[],
-  journalApi: CharacterSheetJournalApi,
+  journalApi: DetachedEntryJournalApi,
   cache: SpellEntryCache,
 ): Promise<Map<string, SpellEntry | null>> {
   const results = new Map<string, SpellEntry | null>();

@@ -147,7 +147,7 @@ async function dropCharacterOnStage(
 async function findTokenPoint(
   window: Page,
   approximate: { x: number; y: number },
-  openLabel: 'Open Character Sheet' | 'Open Source Character',
+  openLabel: 'Open Character Sheet' | 'Open Source Character' | 'Open Source Journal Entry',
 ): Promise<{ x: number; y: number }> {
   const offsets = [0, -10, 10, -20, 20, -30, 30];
   for (const y of offsets) {
@@ -168,7 +168,7 @@ async function findTokenPoint(
 async function resizeToken(
   window: Page,
   approximate: { x: number; y: number },
-  openLabel: 'Open Character Sheet' | 'Open Source Character',
+  openLabel: 'Open Character Sheet' | 'Open Source Character' | 'Open Source Journal Entry',
 ): Promise<{ x: number; y: number }> {
   await window.getByRole('button', { name: 'Select', exact: true }).click();
   const tokenPoint = await findTokenPoint(window, approximate, openLabel);
@@ -226,7 +226,7 @@ async function resizeSelectedToken(
 async function openTokenContext(
   window: Page,
   approximate: { x: number; y: number },
-  openLabel: 'Open Character Sheet' | 'Open Source Character',
+  openLabel: 'Open Character Sheet' | 'Open Source Character' | 'Open Source Journal Entry',
 ): Promise<void> {
   const point = await findTokenPoint(window, approximate, openLabel);
   await stage(window).click({ button: 'right', position: point });
@@ -572,15 +572,17 @@ test.describe('Character token workflows', () => {
 
     const orphanScene = await readScene(gm.window, CAMPAIGN);
     expect(sceneTokens(orphanScene)[0].id).toBe(token.id);
-    await openTokenContext(gm.window, target, 'Open Source Character');
+    /* With its source gone, nothing names the Template's entry type, so the
+       menu and message fall back to core's own Journal wording. */
+    await openTokenContext(gm.window, target, 'Open Source Journal Entry');
     await expect(gm.window.getByRole('menuitem', { name: 'Apply Default Size' }))
       .toBeDisabled();
     await expect(gm.window.getByRole('menuitem', { name: 'Save as Default Size' }))
       .toBeDisabled();
-    await gm.window.getByRole('menuitem', { name: 'Open Source Character' }).click();
-    const error = gm.window.getByRole('dialog', { name: 'Character Token' });
+    await gm.window.getByRole('menuitem', { name: 'Open Source Journal Entry' }).click();
+    const error = gm.window.getByRole('dialog', { exact: true, name: 'Token' });
     await expect(error).toContainText(
-      'The source Character no longer exists or cannot be opened.',
+      'The source Journal entry no longer exists or cannot be opened.',
     );
   });
 });

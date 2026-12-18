@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -517,6 +518,68 @@ describe('MapStage', () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole('dialog', { name: 'Character Token' }))
       .not.toBeInTheDocument();
+  });
+
+  it('names token notices with the entry type label the system supplies', async () => {
+    const { createRenderer, renderer } = fakeRenderer();
+    const entryId = '77777777-7777-4777-8777-777777777777';
+    const images = createEmptyImageLayers();
+    const linked = {
+      assetId: DEFAULT_TOKEN_ASSET_ID,
+      height: 70,
+      id: '66666666-6666-4666-8666-666666666666',
+      rotation: 0,
+      size: { height: 1, kind: 'default' as const, width: 1 },
+      source: { entryId, kind: 'linked' as const },
+      width: 70,
+      x: 100,
+      y: 100,
+    };
+    images.token.push(linked);
+    const journalApi = {
+      ...window.blackBox.journal,
+      getEntry: vi.fn(async () => ({
+        error: { code: 'not_found' as const, message: 'Missing.' },
+        ok: false as const,
+      })),
+    } as JournalApi;
+    const { rerender } = render(
+      <MapStage
+        createRenderer={createRenderer}
+        journalApi={journalApi}
+        scene={makeScene({ images })}
+        session={session}
+        tokenEntryLabels={new Map([[entryId, 'Starship']])}
+      />,
+    );
+    await waitFor(() => expect(renderer.setInteraction).toHaveBeenCalled());
+    const latestInteraction = () =>
+      vi.mocked(renderer.setInteraction).mock.calls.at(-1)?.[0];
+    expect(latestInteraction()?.tokenEntryLabels?.get(entryId)).toBe('Starship');
+
+    act(() => latestInteraction()?.onOpenLinkedToken?.(linked));
+    const notice = await screen.findByRole('dialog', { name: 'Starship Token' });
+    expect(notice).toHaveTextContent('The linked Starship Sheet could not be opened.');
+    fireEvent.click(within(notice).getByRole('button'));
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Starship Token' }))
+        .not.toBeInTheDocument());
+
+    /* A source the Journal does not show has no type to name. */
+    rerender(
+      <MapStage
+        createRenderer={createRenderer}
+        journalApi={journalApi}
+        scene={makeScene({ images })}
+        session={session}
+        tokenEntryLabels={new Map()}
+      />,
+    );
+    await waitFor(() =>
+      expect(latestInteraction()?.tokenEntryLabels?.size).toBe(0));
+    act(() => latestInteraction()?.onOpenLinkedToken?.(linked));
+    expect(await screen.findByRole('dialog', { name: 'Token' }))
+      .toHaveTextContent('The linked Journal entry could not be opened.');
   });
 
   it('enables pings only for Select and optimistically sends and displays them', async () => {

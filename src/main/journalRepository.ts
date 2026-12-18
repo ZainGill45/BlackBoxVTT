@@ -134,6 +134,11 @@ function failure<T>(
   return { error: { code, message, ...ids }, ok: false };
 }
 
+/** Names the entry type the way its system does, so core never assumes one. */
+function lockedLinkedTokenMessage(typeLabel: string): string {
+  return `A token linked to this ${typeLabel} is currently being edited. Try again when that edit is finished.`;
+}
+
 function actorKey(actor: JournalActor): string {
   return actor.kind === 'gm' ? 'gm' : `player:${actor.userId}`;
 }
@@ -475,7 +480,7 @@ export class JournalRepository {
         if (nextToken && !this.validTokenImage(nextToken.imageAssetId)) {
           return failure(
             'invalid_input',
-            'The selected Character Token image no longer exists.',
+            `The selected ${definition.label} Token image no longer exists.`,
             { entryId: input.entryId },
           );
         }
@@ -485,7 +490,7 @@ export class JournalRepository {
         ) {
           return failure(
             'conflict',
-            'A Character token is currently being edited. Try again when that edit is finished.',
+            lockedLinkedTokenMessage(definition.label),
             { entryId: input.entryId },
           );
         }
@@ -1047,9 +1052,13 @@ export class JournalRepository {
           input.target.kind === 'entry' &&
           await this.scenes.hasLockedLinkedTokens(input.target.entryId)
         ) {
+          const row = this.entry(input.target.entryId);
           return failure(
             'conflict',
-            'A Character token is currently being edited. Try again when that edit is finished.',
+            lockedLinkedTokenMessage(
+              (row && getJournalEntryTypeDefinition(this.system, row.type_id)?.label) ??
+                'Journal entry',
+            ),
             { entryId: input.target.entryId },
           );
         }
@@ -1152,7 +1161,7 @@ export class JournalRepository {
         entryId: entry.id,
         kind: 'entry' as const,
         pageId: entry.id,
-        title: `${entry.name} (default Character Token)`,
+        title: `${entry.name} (default ${definition.label} Token)`,
       }];
     });
     return [...pageDependents, ...entryDependents];

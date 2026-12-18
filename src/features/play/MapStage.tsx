@@ -13,6 +13,7 @@ import {
   type JournalApi,
   type SystemJournalEntry,
 } from '../../shared/journal';
+import type { CampaignSystemState } from '../../shared/gameSystems';
 import type { JournalWindowApi } from '../../shared/journalWindows';
 import {
   DEFAULT_TRANSFORM_PREVIEW_RATE,
@@ -57,6 +58,29 @@ import { TokenInspector } from './TokenInspector';
 const EMPTY_IMAGE_URLS: Record<string, string> = {};
 const EMPTY_SCENES: readonly SceneRecord[] = [];
 
+/**
+ * Token messages name the source's entry type the way its system does. A token
+ * whose source the Journal no longer shows has no known type, so it is plainly
+ * a token.
+ */
+function tokenNoun(typeLabel: string | null): string {
+  return typeLabel ? `${typeLabel} Token` : 'token';
+}
+
+function draggedEntryTypeLabel(
+  payload: string,
+  system: CampaignSystemState,
+): string | null {
+  try {
+    const { typeId } = JSON.parse(payload) as { typeId?: unknown };
+    if (typeof typeId !== 'string') return null;
+    const definition = getJournalEntryTypeDefinition(system, typeId);
+    return definition?.token ? definition.label : null;
+  } catch {
+    return null;
+  }
+}
+
 function rememberPing(seen: Set<string>, id: string): boolean {
   if (seen.has(id)) {
     return false;
@@ -78,9 +102,11 @@ interface MapStageProps {
   createRenderer?: () => SceneRendererHandle;
   editableTokenEntryIds?: ReadonlySet<string>;
   inspectableTokenEntryIds?: ReadonlySet<string>;
+  /** Each token-bearing Journal entry's type label, keyed by entry id. */
+  tokenEntryLabels?: ReadonlyMap<string, string>;
   networkApi: NetworkApi;
   journalApi?: JournalApi;
-  journalWindowApi?: Pick<JournalWindowApi, 'focusCharacter'>;
+  journalWindowApi?: Pick<JournalWindowApi, 'focusEntry'>;
   networkUpdateRate?: number;
   onPrepared?: () => void;
   onPreparationProgress?: (progress: ScenePreparationProgress) => void;
@@ -146,6 +172,7 @@ export function MapStage({
   createRenderer,
   editableTokenEntryIds,
   inspectableTokenEntryIds,
+  tokenEntryLabels,
   networkApi,
   journalApi,
   journalWindowApi,
@@ -179,7 +206,10 @@ export function MapStage({
   const progressCallbackRef = useRef(onPreparationProgress);
   const seenPingIds = useRef(new Set<string>());
   const [renderer, setRenderer] = useState<SceneRendererHandle | null>(null);
-  const [tokenMessage, setTokenMessage] = useState<string | null>(null);
+  const [tokenNotice, setTokenNotice] = useState<{
+    message: string;
+    typeLabel: string | null;
+  } | null>(null);
   const [inspectedTokenId, setInspectedTokenId] = useState<string | null>(null);
   const [openedEntry, setOpenedEntry] =
     useState<SystemJournalEntry | null>(null);
@@ -205,7 +235,7 @@ export function MapStage({
   const resolvedImageUrlsRef = useRef(resolvedImageUrls);
 
   /**
-   * Opening a sheet only needs view access; changing a Character's default
+   * Opening a sheet only needs view access; changing an entry's default
    * token size writes to the entry and needs edit. The caller names which,
    * so a view-only player is not refused the read-only sheet.
    */
@@ -237,7 +267,7 @@ export function MapStage({
   const openLinkedToken = useCallback((token: SceneToken) => {
     void (async () => {
       if (journalWindowApi) {
-        const focused = await journalWindowApi.focusCharacter({
+        const focused = await journalWindowApi.focusEntry({
           campaignId: session.campaignId,
           entryId: token.source.entryId,
         });
@@ -245,21 +275,29 @@ export function MapStage({
       }
       const loaded = await loadTokenEntry(token.source.entryId, 'view');
       if (!loaded) {
-        setTokenMessage(token.source.kind === 'template'
-          ? 'The source Character no longer exists or cannot be opened. This Template token keeps its independent data.'
-          : 'The linked Character Sheet could not be opened.');
+        const typeLabel = tokenEntryLabels?.get(token.source.entryId) ?? null;
+        setTokenNotice({
+          message: token.source.kind === 'template'
+            ? `The source ${typeLabel ?? 'Journal entry'} no longer exists or cannot be opened. This Template token keeps its independent data.`
+            : `The linked ${typeLabel ? `${typeLabel} Sheet` : 'Journal entry'} could not be opened.`,
+          typeLabel,
+        });
         return;
       }
       setOpenedEntry(loaded.entry);
     })();
-  }, [journalWindowApi, loadTokenEntry, session.campaignId]);
+  }, [journalWindowApi, loadTokenEntry, session.campaignId, tokenEntryLabels]);
 
   const applyLinkedTokenDefaultSize = useCallback((token: SceneToken) => {
     void (async () => {
+      const typeLabel = tokenEntryLabels?.get(token.source.entryId) ?? null;
       const current = sceneRef.current;
       const loaded = await loadTokenEntry(token.source.entryId, 'edit');
       if (!current || !loaded || !onCommitObjects) {
-        setTokenMessage('The Character Token size could not be changed.');
+        setTokenNotice({
+          message: `The ${tokenNoun(typeLabel)} size could not be changed.`,
+          typeLabel,
+        });
         return;
       }
       const defaultToken = loaded.definition.token!.readDefaultToken(
@@ -270,7 +308,10 @@ export function MapStage({
         .flat()
         .find((image) => image.id === token.id);
       if (!currentToken || !('source' in currentToken)) {
-        setTokenMessage('The Character Token no longer exists.');
+        setTokenNotice({
+          message: `The ${tokenNoun(typeLabel)} no longer exists.`,
+          typeLabel,
+        });
         return;
       }
       currentToken.height = defaultToken.size.height * current.grid.size;
@@ -282,24 +323,34 @@ export function MapStage({
         crypto.randomUUID(),
       );
       if (!saved) {
-        setTokenMessage('The Character Token size could not be changed.');
+        setTokenNotice({
+          message: `The ${tokenNoun(typeLabel)} size could not be changed.`,
+          typeLabel,
+        });
       }
     })();
-  }, [loadTokenEntry, onCommitObjects]);
+  }, [loadTokenEntry, onCommitObjects, tokenEntryLabels]);
 
   const saveLinkedTokenDefaultSize = useCallback((token: SceneToken) => {
     void (async () => {
+      const typeLabel = tokenEntryLabels?.get(token.source.entryId) ?? null;
       const current = sceneRef.current;
       const loaded = await loadTokenEntry(token.source.entryId, 'edit');
       if (!current || !loaded || !journalApi) {
-        setTokenMessage('The default Character Token size could not be saved.');
+        setTokenNotice({
+          message: `The default ${tokenNoun(typeLabel)} size could not be saved.`,
+          typeLabel,
+        });
         return;
       }
       const currentToken = Object.values(current.images)
         .flat()
         .find((image) => image.id === token.id);
       if (!currentToken || !('source' in currentToken)) {
-        setTokenMessage('The Character Token no longer exists.');
+        setTokenNotice({
+          message: `The ${tokenNoun(typeLabel)} no longer exists.`,
+          typeLabel,
+        });
         return;
       }
       const previous = loaded.definition.token!.readDefaultToken(
@@ -322,7 +373,10 @@ export function MapStage({
         expectedRevision: loaded.entry.revision,
       });
       if (!result.ok || result.value.kind !== 'system') {
-        setTokenMessage('The default Character Token size could not be saved.');
+        setTokenNotice({
+          message: `The default ${tokenNoun(typeLabel)} size could not be saved.`,
+          typeLabel,
+        });
         return;
       }
       setOpenedEntry((entry) => entry?.id === result.value.id
@@ -344,14 +398,18 @@ export function MapStage({
             ).length,
           0,
         );
-        setTokenMessage(
-          `Saved the default size and updated ${count} linked ${count === 1 ? 'token' : 'tokens'}.`,
-        );
+        setTokenNotice({
+          message: `Saved the default size and updated ${count} linked ${count === 1 ? 'token' : 'tokens'}.`,
+          typeLabel,
+        });
       } else {
-        setTokenMessage('Saved the default Character Token size.');
+        setTokenNotice({
+          message: `Saved the default ${tokenNoun(typeLabel)} size.`,
+          typeLabel,
+        });
       }
     })();
-  }, [journalApi, loadTokenEntry, session.campaignId, session.role]);
+  }, [journalApi, loadTokenEntry, session.campaignId, session.role, tokenEntryLabels]);
 
   useLayoutEffect(() => {
     sceneRef.current = scene;
@@ -532,6 +590,7 @@ export function MapStage({
       canEditImages: session.role === 'gm',
       editableTokenEntryIds,
       inspectableTokenEntryIds,
+      tokenEntryLabels,
       editable: activeTool === 'select',
       fogEnabled: session.role === 'gm' && activeTool === 'fog',
       fogMode,
@@ -688,6 +747,7 @@ export function MapStage({
     session.role,
     sessionUserId,
     textSettings,
+    tokenEntryLabels,
   ]);
 
   return (
@@ -716,8 +776,15 @@ export function MapStage({
           );
           if (journalPayload) {
             event.preventDefault();
+            const typeLabel = draggedEntryTypeLabel(
+              journalPayload,
+              session.system,
+            );
             if (!scene || !journalApi || !onCommitObjects) {
-              setTokenMessage('The Character Token could not be placed here.');
+              setTokenNotice({
+                message: `The ${tokenNoun(typeLabel)} could not be placed here.`,
+                typeLabel,
+              });
               return;
             }
             const clientX = event.clientX;
@@ -742,7 +809,7 @@ export function MapStage({
                   !result.ok ||
                   result.value.kind !== 'system' ||
                   !result.value.capabilities.edit
-                ) throw new Error('The Character cannot be edited.');
+                ) throw new Error('The Journal entry cannot be edited.');
                 const definition = getJournalEntryTypeDefinition(
                   session.system,
                   result.value.typeId,
@@ -793,7 +860,10 @@ export function MapStage({
                 }
                 renderer?.selectImages([token.id]);
               } catch {
-                setTokenMessage('The Character Token could not be placed.');
+                setTokenNotice({
+                  message: `The ${tokenNoun(typeLabel)} could not be placed.`,
+                  typeLabel,
+                });
               }
             })();
             return;
@@ -909,10 +979,10 @@ export function MapStage({
         />
       ) : null}
       <ErrorModal
-        isOpen={tokenMessage !== null}
-        message={tokenMessage ?? ''}
-        onDismiss={() => setTokenMessage(null)}
-        title="Character Token"
+        isOpen={tokenNotice !== null}
+        message={tokenNotice?.message ?? ''}
+        onDismiss={() => setTokenNotice(null)}
+        title={tokenNotice?.typeLabel ? `${tokenNotice.typeLabel} Token` : 'Token'}
       />
     </>
   );
